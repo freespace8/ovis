@@ -73,11 +73,11 @@ function lastWords(summary: RowSummary | undefined, t: Translate): string | null
   return summary.role === "user" ? t("You: {text}", { text }) : text;
 }
 
-export function InboxAvatar({ mark }: { mark: string | null }) {
+export function InboxAvatar({ mark, cage = false }: { mark: string | null; cage?: boolean }) {
   const tile = mark !== null && TILE_MARKS.has(mark);
   return (
     <span className={`inbox-avatar${tile ? " is-tile" : ""}`} aria-hidden="true">
-      <span className="inbox-avatar-face">{mark === null ? <Terminal /> : <AgentMark agent={mark} size={32} />}</span>
+      <span className="inbox-avatar-face">{mark === null ? <Terminal /> : <AgentMark agent={mark} size={32} cage={cage} />}</span>
     </span>
   );
 }
@@ -178,7 +178,7 @@ export function InboxList({ ref, machines, activity, watching, wide, filter, onF
     const state = !online ? t("Offline") : failed ? t("Turn failed") : inboxStateWord(group, t);
     const line = inboxRowLine({ online, group, words: wordsOf(row), place, failed }, t);
     return {
-      key, machine, pane, online, status, group, title, line, failed, mark: paneMark(entry) ?? "", kind, state,
+      key, machine, pane, online, status, group, title, line, failed, mark: paneMark(entry) ?? "", cage: pane.claude_cage === true, kind, state,
       asks: online && inboxAsks(group), since: online ? inboxSinceAt(group, summary, group === "blocked" ? stateSince(stamps, machine.id, pane.pane_id, pane.terminal_id, "blocked") : null) : null,
     };
   });
@@ -274,7 +274,7 @@ export function InboxList({ ref, machines, activity, watching, wide, filter, onF
     const words = <span className="inbox-words" dir="auto">{row.line}</span>;
     const age = row.since === null ? null : stateAge(now - row.since);
     const at = row.since === null ? null : new Date(row.since);
-    const spoken = [row.kind ? agentName(row.kind) : null, row.title, row.state, row.line === row.state ? null : row.line, age].filter((part) => part !== null).join(", ");
+    const spoken = [row.cage ? "Claude Cage" : row.kind ? agentName(row.kind) : null, row.title, row.state, row.line === row.state ? null : row.line, age].filter((part) => part !== null).join(", ");
     return (
       <li key={row.key} className={`inbox-item${row.online ? "" : " is-offline"}${row.asks ? " is-asking" : ""}${open ? " is-current" : ""}`} data-machine={row.machine.id} data-pane={row.pane.pane_id} data-state={row.group}>
         <button type="button" className="inbox-row" disabled={!row.online} aria-label={spoken} aria-current={open ? "true" : undefined}
@@ -282,7 +282,7 @@ export function InboxList({ ref, machines, activity, watching, wide, filter, onF
           title={wide ? [row.title, row.line, at === null ? null : `${age} · ${at.toLocaleString(resolvedLanguage)}`].filter((part) => part !== null).join("\n") : undefined}
           onPointerDown={(event) => { if (event.button === 0 && row.online) pressPane?.(row.machine.id, row.pane.pane_id); }}
           onClick={() => { tally(() => usageCounters.paneUse("inbox_open", row.machine.id)); onOpen(row.machine.id, row.pane.pane_id); }}>
-          <InboxAvatar mark={row.mark} />
+          <InboxAvatar mark={row.mark} cage={row.cage} />
           <span className="inbox-body">
             <span className="inbox-line">
               <span className="inbox-name">{row.title}</span>

@@ -74,6 +74,8 @@ export type HerdrPane = PaneInfo & {
   parent_pane_id?: string;
   /** Stop on this pane cancels a keeper session rather than interrupting a TUI. */
   acp_child?: true;
+  /** The pane runs Claude Code through Claude Cage (server/claude-cage.ts); absent otherwise. */
+  claude_cage?: true;
   /** A person stopped this ACP child: the agent that started it gets no new turn until a person hands it back (POST /api/pane/turn/release with these). */
   acp_hold?: AcpHold;
   own_tab?: true;

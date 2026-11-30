@@ -39,6 +39,7 @@ function threadFacts({ machines, activity, machineId, pane, connection, watching
     name: row ? agentRowTitle(row, false).title : displayPaneTitle(pane),
     kind: row?.entry.canonicalAgent ?? null,
     mark: row ? paneMark(row.entry) ?? "" : null,
+    cage: row?.entry.pane.claude_cage === true,
     said,
   };
 }
@@ -46,12 +47,12 @@ function threadFacts({ machines, activity, machineId, pane, connection, watching
 export function ThreadTitle(props: ThreadProps) {
   const t = useT();
   const { machines, activity, machineId, pane, connection, watching, severalPcs } = props;
-  const { name, kind, mark, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t), [machines, activity, machineId, pane, connection, watching, severalPcs, t]);
+  const { name, kind, mark, cage, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t), [machines, activity, machineId, pane, connection, watching, severalPcs, t]);
   return (
     <div className="thread-title" title={name}>
-      <InboxAvatar mark={mark} />
+      <InboxAvatar mark={mark} cage={cage} />
       <div className="thread-title-words">
-        <span className="thread-name">{kind && <span className="visually-hidden">{agentName(kind)}: </span>}{name}</span>
+        <span className="thread-name">{kind && <span className="visually-hidden">{cage ? "Claude Cage" : agentName(kind)}: </span>}{name}</span>
         <span className={`thread-state${connection === null ? "" : ` is-${connection}`}`}>{said}</span>
       </div>
     </div>
@@ -61,11 +62,11 @@ export function ThreadTitle(props: ThreadProps) {
 function ThreadChip(props: ThreadProps) {
   const t = useT();
   const { machines, activity, machineId, pane, connection, watching, severalPcs } = props;
-  const { name, kind, mark, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t), [machines, activity, machineId, pane, connection, watching, severalPcs, t]);
+  const { name, kind, mark, cage, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t), [machines, activity, machineId, pane, connection, watching, severalPcs, t]);
   return (
     <div className="thread-chip" title={name}>
-      <InboxAvatar mark={mark} />
-      <span className="thread-chip-name">{kind && <span className="visually-hidden">{agentName(kind)}: </span>}{name}</span>
+      <InboxAvatar mark={mark} cage={cage} />
+      <span className="thread-chip-name">{kind && <span className="visually-hidden">{cage ? "Claude Cage" : agentName(kind)}: </span>}{name}</span>
       <span className={`thread-chip-state${connection === null ? "" : ` is-${connection}`}`}>{said}</span>
     </div>
   );

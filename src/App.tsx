@@ -1075,8 +1075,8 @@ export function App() {
         ) : selectedPane && crumb ? (
           <div className={`context${headerConnection === null ? "" : " has-connection"}${tabsInHeader && selectedWorkspace && !guideShown ? " has-tabs" : ""}`} title={crumb.tooltip}>
             <div className="context-title">
-              {selectedAgent && <AgentMark agent={selectedAgent} size={18} />}
-              <span className="context-title-text" role="group" aria-label={[selectedAgent ? agentName(selectedAgent) : null, crumb.fullContext].filter((part) => part !== null).join(" · ")}>{selectedTitle}</span>
+              {selectedAgent && <AgentMark agent={selectedAgent} size={18} cage={selectedPane.claude_cage === true} />}
+              <span className="context-title-text" role="group" aria-label={[selectedAgent ? selectedPane.claude_cage === true ? "Claude Cage" : agentName(selectedAgent) : null, crumb.fullContext].filter((part) => part !== null).join(" · ")}>{selectedTitle}</span>
               {position && <span className="context-position" title={position.words}>
                 <span aria-hidden="true">{position.index}/{position.count}</span>
                 <span className="visually-hidden">{position.words}</span>
@@ -1353,6 +1353,7 @@ export function App() {
                         mirrored={herdr ? herdr.terminal_attach === false || herdr.terminal_mirror === true : null}
                         restoreError={item?.restore_error ?? null}
                         agent={item?.agent ?? null}
+                        claudeCage={item?.claude_cage === true}
                         agentStatus={item?.agent_status}
                         agentSession={item ? paneSessionKey(item) : null}
                         acpChild={item?.acp_child === true}

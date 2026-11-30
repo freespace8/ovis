@@ -12,6 +12,8 @@ export interface DropletNotice {
   machineId: string;
   paneId: string;
   agent: string | null;
+  /** the pane runs Claude Code through Claude Cage */
+  cage?: true;
   title: string;
   machine: string | null;
   kind: DropletKind;

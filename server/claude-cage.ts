@@ -215,6 +215,8 @@ export class CageAgents {
   private readonly listings: Listings = new Map();
   private readonly panes = new Map<string, Tracked>();
   private readonly sessions = new Map<string, Session>();
+  private readonly listeners = new Set<() => void>();
+  private shown = "";
 
   constructor(private readonly deps: CageDeps = realDeps) {}
 
@@ -253,6 +255,12 @@ export class CageAgents {
   /** The launcher of a pane reported as Claude, which the pane's transcript is read through. */
   launcherOf(paneId: string): CageLauncher | null {
     return this.panes.get(paneId)?.launcher ?? null;
+  }
+
+  /** Calls `listener` whenever the set of panes `launcherOf` answers for changes (the snapshot marks them); returns how to stop. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
   }
 
   private nextSeq(): number {
@@ -347,6 +355,11 @@ export class CageAgents {
       console.error("claude-cage: tracking panes failed:", error);
     } finally {
       this.ticking = false;
+      const now = [...this.panes.keys()].sort().join("\n");
+      if (now !== this.shown) {
+        this.shown = now;
+        for (const listener of this.listeners) listener();
+      }
     }
   }
 

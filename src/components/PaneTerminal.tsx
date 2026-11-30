@@ -98,6 +98,8 @@ export interface PaneTerminalProps {
   restoreError?: string | null;
   title?: string | null;
   agent?: string | null;
+  /** the pane runs Claude Code through Claude Cage (HerdrPane `claude_cage`): its agent marks are blue */
+  claudeCage?: boolean;
   agentStatus?: AgentStatus;
   agentSession?: string | null;
   acpChild?: boolean;
@@ -159,6 +161,7 @@ export function PaneTerminal({
   mirrored = false,
   restoreError = null,
   agent = null,
+  claudeCage = false,
   title = null,
   agentStatus,
   agentSession = null,
@@ -1160,6 +1163,7 @@ export function PaneTerminal({
             connected={connected}
             ended={ended}
             agent={agent}
+            claudeCage={claudeCage}
             agentStatus={agentStatus}
             agentSession={agentSession}
             onMetadata={onChatMetadata}
@@ -1282,6 +1286,7 @@ export function PaneTerminal({
           autoFocus={active && !autoSelected && !coarse}
           active={active}
           agent={agent}
+          claudeCage={claudeCage}
           agentStatus={agentStatus}
           backgroundTasks={backgroundTasks}
           plan={plan}

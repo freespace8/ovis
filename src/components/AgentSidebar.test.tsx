@@ -115,6 +115,23 @@ describe("AgentSidebar phone sheet live row", () => {
     expect(since()).toEqual(["<1m"]);
   });
 
+  it("draws the mark of the pane Cage runs in blue, and no other Claude pane's", async () => {
+    const other = "w1D:p1";
+    const claudes = roster().map((machine) => ({ ...machine, snapshot: machine.snapshot && {
+      ...machine.snapshot,
+      panes: machine.snapshot.panes.map((pane) => pane.pane_id === paneId ? { ...pane, claude_cage: true as const } : pane.pane_id === other ? { ...pane, agent: "claude" } : pane),
+      agents: machine.snapshot.agents.map((agent) => agent.pane_id === other ? { ...agent, agent: "claude" } : agent),
+    } }));
+    await act(async () => { renderer = create(view(claudes)); });
+    const row = (id: string) => renderer!.root.findByProps({ "data-machine": "local", "data-pane": id });
+    const blue = (id: string) => row(id).findAll((node) => node.type === "path" && node.props.className === "agent-mark-tile" && node.props.fill === "#2563EB").length;
+    const says = (id: string) => row(id).findAll((node) => node.type === "span" && node.props.className === "visually-hidden").map((node) => node.children.join("")).join("");
+    expect(blue(paneId)).toBe(1);
+    expect(blue(other)).toBe(0);
+    expect(says(paneId)).toContain("Claude Cage: ");
+    expect(says(other)).not.toContain("Claude Cage");
+  });
+
   it("makes no wait time from a PC's return: a wait it finds there began out of sight", async () => {
     const at = (status: AgentStatus, state: Machine["state"] = "connected") => roster().map((machine) => ({ ...machine, ...(machine.id === "local" ? { state } : {}), snapshot: machine.snapshot && {
       ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === paneId ? { ...pane, agent_status: status } : pane),

@@ -245,7 +245,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     return {
       panes: own.length < 2 ? [] : own.map((item): RowMenuItem => ({
         id: `pane:${item.pane_id}`, label: displayPaneTitle(item), icon: Terminal,
-        glyph: item.agent ? <AgentMark agent={item.agent} size={16} /> : undefined,
+        glyph: item.agent ? <AgentMark agent={item.agent} size={16} cage={(item as HerdrPane).claude_cage === true} /> : undefined,
         current: item.pane_id === selectedPaneId, run: () => onSelect(item.pane_id),
       })),
       tab: [

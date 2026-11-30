@@ -84,6 +84,8 @@ export interface ComposerProps {
   autoFocus?: boolean;
   active?: boolean;
   agent: string | null;
+  /** the pane runs Claude Code through Claude Cage (HerdrPane `claude_cage`) */
+  claudeCage?: boolean;
   agentStatus?: AgentStatus;
   backgroundTasks?: number;
   plan?: PlanSummary | null;
@@ -188,6 +190,7 @@ export function Composer({
   autoFocus = true,
   active = true,
   agent,
+  claudeCage = false,
   agentStatus,
   backgroundTasks = 0,
   plan = null,
@@ -1459,14 +1462,14 @@ export function Composer({
           data-offline={connected ? undefined : ""} data-hint={hint ?? undefined}>
           {/* everything but the sentence: one row that never wraps, also where the sentence takes a line of its own */}
           <span className="composer-status-meta">
-            <span className="composer-agent-label visually-hidden">{agentLabel}</span>
+            <span className="composer-agent-label visually-hidden">{claudeCage ? "Claude Cage" : agentLabel}</span>
             <span className="composer-status-separator visually-hidden" aria-hidden="true">·</span>
             <strong className="visually-hidden">{t(composerStatusWord(shownStatus))}</strong>
             {/* the mark, the model, the level and the context ring as one quiet pill. It only shows: no role,
                 no focus, nothing to press but the ring inside it. A pane that names no model draws no pill
                 (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
             <span className={`composer-pill${metadata?.model ? "" : " is-bare"}`}>
-              {agent && <AgentMark agent={agent} size={14} />}
+              {agent && <AgentMark agent={agent} size={14} cage={claudeCage} />}
               {modelShown && <span className="composer-model-info" aria-label={t("Model and reasoning")}>
                 {/* a name only for an id modelLabel can name for certain; any other id is drawn as received, in the identifier face */}
                 <span className={`composer-model${model ? model.named ? "" : " is-id" : " is-none"}`} title={metadata?.model ?? t("Model not available")}>{model?.text ?? t("Model —")}</span>

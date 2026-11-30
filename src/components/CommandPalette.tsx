@@ -732,7 +732,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
                 const selected = row.machineId === machineId && pane.pane_id === selectedPaneId;
                 return (
                   <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-pane" aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
-                    <span className="palette-mark"><AgentMark agent={pane.agent ?? "shell"} /></span>
+                    <span className="palette-mark"><AgentMark agent={pane.agent ?? "shell"} cage={pane.claude_cage === true} /></span>
                     <span className="menu-item-main"><span className="palette-row-title"><span className="palette-row-name">{title}</span>{selected && <span className="palette-selected">{t("Selected")}</span>}</span><span className="palette-row-subtitle">{place}</span></span>
                     <StatusBadge status={paneStatus(pane)} />
                   </button>

@@ -30,6 +30,26 @@ describe("opt-in agent references", () => {
     expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(original).length);
   });
 
+  it("keeps a pane's Claude Cage mark through the compact form, on the pane only, and no mark where there was none", () => {
+    const original = snapshot();
+    const caged: HerdrPane = { ...original.panes[0]!, pane_id: "w1:p2", agent: "claude", claude_cage: true };
+    const plain: HerdrPane = { ...caged, pane_id: "w1:p3" };
+    delete plain.claude_cage;
+    original.panes.push(caged, plain);
+    for (const pane of [caged, plain]) {
+      const { context: _context, claude_cage: _cage, ...common } = pane;
+      original.agents.push({ ...common, state_change_seq: 43, completion_seq: 12, interactive_ready: true });
+    }
+    const compact = compactSnapshot(original);
+    expect("agent_refs" in compact).toBe(true);
+    if (!("agent_refs" in compact)) throw new Error("expected references");
+    expect(compact.agent_refs.some((ref) => Object.hasOwn(ref, "claude_cage"))).toBe(false);
+    const decoded = expandSnapshot(wire(compact));
+    expect(decoded).toEqual(original);
+    expect(decoded.panes.map((pane) => pane.claude_cage)).toEqual([undefined, true, undefined]);
+    expect(decoded.panes.map((pane) => Object.hasOwn(pane, "claude_cage"))).toEqual([false, true, false]);
+  });
+
   it("preserves differing values, nulls, absent optional fields, nested values and agent order", () => {
     const original = snapshot();
     original.panes[0]!.title = "pane title";

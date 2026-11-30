@@ -466,15 +466,17 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   };
 
   const rowMark = (pane: PaneInfo, linked: boolean) => {
-    const mark = paneMark(agentByPane.get(pane.pane_id));
+    const entry = agentByPane.get(pane.pane_id);
+    const mark = paneMark(entry);
     return (
       <span className="sidebar-mark" aria-hidden="true">
-        {mark !== null ? <AgentMark agent={mark} size={18} /> : linked ? <GitBranch /> : <Terminal />}
+        {mark !== null ? <AgentMark agent={mark} size={18} cage={entry?.pane.claude_cage === true} /> : linked ? <GitBranch /> : <Terminal />}
       </span>
     );
   };
   const markName = (pane: PaneInfo): string => {
     const entry = agentByPane.get(pane.pane_id);
+    if (entry?.pane.claude_cage === true) return "Claude Cage";
     return entry?.agentLabel ?? entry?.canonicalAgent ?? t("Shell");
   };
   const agentsTitle = (workspace: WorkspaceInfo): string | null => {
@@ -738,7 +740,8 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const tabName = agentTabName(entry.tab, snapshot?.tabs.filter((tab) => tab.workspace_id === pane.workspace_id) ?? [], t);
     const name = agent?.name?.trim() || null;
     const place = [...new Set([name, tabName])].filter((part): part is string => part !== null && part !== title).join(" · ") || null;
-    const kind = entry.agentLabel ?? entry.canonicalAgent;
+    const cage = pane.claude_cage === true;
+    const kind = cage ? "Claude Cage" : entry.agentLabel ?? entry.canonicalAgent;
     const mark = paneMark(entry);
     const context = filtered !== null && !filtered.matchedPanes.has(pane.pane_id);
     return <li key={pane.pane_id} className={`workspace-agent${selected ? " is-selected" : ""}${context ? " is-filter-context" : ""}`} data-agent-pane={pane.pane_id}>
@@ -752,7 +755,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
         onPointerDown={(event) => { if (event.button === 0 && !event.ctrlKey && !selected && pane.agent != null) pressPane?.(machineId, pane.pane_id); }}
         onClick={() => actions.selectPane(pane.pane_id)}
       >
-        <span className="sidebar-mark" aria-hidden="true">{mark !== null ? <AgentMark agent={mark} size={18} /> : <Terminal />}</span>
+        <span className="sidebar-mark" aria-hidden="true">{mark !== null ? <AgentMark agent={mark} size={18} cage={cage} /> : <Terminal />}</span>
         {kind && kind !== title && <span className="visually-hidden">{kind}: </span>}
         <span className="workspace-agent-title">{title}</span>
         {place && <span className="workspace-agent-place">{place}</span>}

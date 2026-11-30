@@ -39,6 +39,7 @@ import type { FoundHerdrSession } from "../../shared/machines.ts";
 import { otherSessions, startSessionBridge } from "../session-bridge.ts";
 import { resolveAgent, versionSourceOf } from "../pane-context.ts";
 import { storeAgentVersion } from "../agent-version.ts";
+import { cageAgents } from "../claude-cage.ts";
 import { launchedAgents } from "../launched-agents.ts";
 import { bridgeAgentNews, MachineManager } from "../machines.ts";
 import { omoPanes } from "../omo.ts";
@@ -550,7 +551,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         const waiting = waits.waiting(pane.pane_id);
         const plan = plans.summaryOf(pane.pane_id);
         const context = plans.contextOf(pane.pane_id);
-        return background > 0 || waiting || plan !== null || context !== null ? { ...pane, ...(background > 0 ? { background_tasks: background } : {}), ...(waiting ? { background_wait: true as const } : {}), ...(plan !== null ? { plan } : {}), ...(context !== null ? { context } : {}) } : pane;
+        const cage = pane.agent === "claude" && cageAgents.launcherOf(pane.pane_id) !== null;
+        return background > 0 || waiting || plan !== null || context !== null || cage ? { ...pane, ...(background > 0 ? { background_tasks: background } : {}), ...(waiting ? { background_wait: true as const } : {}), ...(plan !== null ? { plan } : {}), ...(context !== null ? { context } : {}), ...(cage ? { claude_cage: true as const } : {}) } : pane;
       }),
     }, completions);
     return order ? { ...settled, ...order } : settled;
@@ -684,6 +686,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }
 
   const bridgeAgents = machines ? null : bridgeAgentNews(() => broadcastAll({ type: "session-changed" }));
+  // the Claude Cage mark rides the snapshot only: a change in which panes run in Cage has the snapshot read again
+  const stopCageWatch = cageAgents.onChange(() => broadcastAll({ type: "session-changed" }));
 
   function onStatus(paneId: string, read: AgentStatus, agent: string | null, replay?: { before: AgentStatus; agent: string | null; askedAt?: number }): void {
     if (agent !== "opencode" && (!replay || agent || read !== "unknown")) {
@@ -1170,7 +1174,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   plans.start();
 
   const untrackOpenCode = trackVerifiedOpenCodePanes((paneId) => collector.trackPane(paneId), () => collector.refresh());
-  const tracked = { ...collector, stop() { cardsStopped = true; untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); collector.stop(); } };
+  const tracked = { ...collector, stop() { cardsStopped = true; untrackOpenCode(); stopMutes(); stopSubmitted(); stopAnswered(); stopCardTimer(); desktopActivity?.stop(); taskAgents.stop(); stopServed(); stopCageWatch(); collector.stop(); } };
 
   /**
    * `fresh` is asked of every caller: a wiring that dropped it would make delivery's last checks read an answer up

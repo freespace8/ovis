@@ -32,6 +32,7 @@ interface Search {
 interface ConversationSearchProps {
   paneId: string;
   agent: string | null;
+  cage?: boolean;
   historyId: string | undefined;
   title?: string | null;
   onClose: () => void;
@@ -42,7 +43,7 @@ interface ConversationSearchProps {
  * The Codex app's Find in chat searches the same parts on its server; this lists the matches instead
  * of stepping through them, and marks nothing in the chat.
  */
-export function ConversationSearch({ paneId, agent, historyId, title = null, onClose, onPick }: ConversationSearchProps) {
+export function ConversationSearch({ paneId, agent, cage = false, historyId, title = null, onClose, onPick }: ConversationSearchProps) {
   const t = useT();
   const today = useLocalDay();
   const { searchPaneConversation } = useMachineApi();
@@ -164,7 +165,7 @@ export function ConversationSearch({ paneId, agent, historyId, title = null, onC
             return (
               <button key={`${match.turn}|${index}`} id={`conversation-search-${index}`} type="button" role="option" className="menu-item conversation-search-row" aria-selected={active === index} aria-busy={opening || undefined}
                 onMouseMove={() => setActive(index)} onClick={() => pick(index)}>
-                <span className="conversation-search-who">{match.role === "user" ? <User aria-label={t("You")} /> : <AgentMark agent={agent ?? "agent"} size={16} />}</span>
+                <span className="conversation-search-who">{match.role === "user" ? <User aria-label={t("You")} /> : <AgentMark agent={agent ?? "agent"} size={16} cage={cage} />}</span>
                 <span className="menu-item-main">
                   <span className="conversation-search-snippet">{match.before}<mark>{match.match}</mark>{match.after}</span>
                   {stamp !== null && <span className="palette-row-subtitle" title={stamp.full}>{stamp.label}</span>}

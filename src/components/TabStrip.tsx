@@ -445,19 +445,23 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     // the pane's own name first: a line learned from its terminal's first message never covers it
     return open.label?.trim() || (settings.autoTabNames ? autoTabLabel(tab, [open], machineId, firstLines, placeOf(tab)) : null) || displayPaneTitle(open);
   };
-  const agentOf = (tab: HerdrTab): PaneInfo["agent"] => paneFor(tab)?.agent ?? panesOf(tab).find((pane) => pane.agent)?.agent ?? null;
-  // the chip alone wears the open pane's mark: the tab sheet keeps the tab's own
-  const chipAgentOf = (tab: HerdrTab): PaneInfo["agent"] => {
-    const open = openPaneOf(tab);
-    return open ? open.agent ?? null : agentOf(tab);
+  // the pane a tab's mark and agent name are taken from
+  const agentPaneOf = (tab: HerdrTab): PaneInfo | undefined => {
+    const own = paneFor(tab);
+    return own?.agent != null ? own : panesOf(tab).find((pane) => pane.agent);
   };
+  const agentOf = (tab: HerdrTab): PaneInfo["agent"] => agentPaneOf(tab)?.agent ?? null;
+  // the chip alone wears the open pane's mark: the tab sheet keeps the tab's own
+  const chipPaneOf = (tab: HerdrTab): PaneInfo | undefined => openPaneOf(tab) ?? agentPaneOf(tab);
+  const chipAgentOf = (tab: HerdrTab): PaneInfo["agent"] => chipPaneOf(tab)?.agent ?? null;
+  const cageOf = (pane: PaneInfo | undefined): boolean => (pane as HerdrPane | undefined)?.claude_cage === true;
   // the agent's name as herdr shows it ("OmO" for omo), for the tab's spoken description
   const agentNameOf = (tab: HerdrTab): string | null => {
     const open = openPaneOf(tab);
-    if (open) return open.agent ? open.display_agent?.trim() || open.agent : null;
+    if (open) return open.agent ? cageOf(open) ? "Claude Cage" : open.display_agent?.trim() || open.agent : null;
     const opens = paneFor(tab);
     const pane = opens?.agent ? opens : panesOf(tab).find((candidate) => candidate.agent);
-    return pane?.display_agent?.trim() || pane?.agent || null;
+    return cageOf(pane) ? "Claude Cage" : pane?.display_agent?.trim() || pane?.agent || null;
   };
   const statusOf = (tab: HerdrTab): KnownStatus => rollupStatus(panesOf(tab).map((pane) => paneStatus(pane as HerdrPane)));
   const statusMark = (status: KnownStatus): ReactNode => settings.statusIndicators === "classic"
@@ -608,7 +612,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const tabItems = tabActions(tab);
     const paneList = own.length < 2 ? [] : own.map((pane): RowMenuItem => ({
       id: `pane:${pane.pane_id}`, label: displayPaneTitle(pane), icon: Terminal,
-      glyph: pane.agent ? <AgentMark agent={pane.agent} size={16} /> : undefined,
+      glyph: pane.agent ? <AgentMark agent={pane.agent} size={16} cage={cageOf(pane)} /> : undefined,
       current: pane.pane_id === selectedPane.pane_id, run: () => pickPane(pane, typing),
     }));
     // the pane's actions list the tab's panes too where the tab row counts as hidden (the header's tabs): once is enough
@@ -757,7 +761,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
                   {busyStatus(status) && statusMark(status)}
-                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
+                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} cage={cageOf(chipPaneOf(tab))} /></span>
                     : (browserTabs || phoneRow) && <span className="tab-strip-agent is-shell" aria-hidden="true"><Terminal /></span>}
                   <span className="tab-strip-label">{shownName}</span>
                   {(phoneRow || soloPanes) && active && own.length > 1 && (() => {
@@ -795,7 +799,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const agent = agentOf(tab);
     return {
       id: `tab:${tab.tab_id}`, label: nameOf(tab), icon: Terminal,
-      glyph: <span className="tab-sheet-marks" aria-hidden="true">{statusMark(status)}{agent ? <AgentMark agent={agent} size={18} /> : <Terminal aria-hidden="true" />}</span>,
+      glyph: <span className="tab-sheet-marks" aria-hidden="true">{statusMark(status)}{agent ? <AgentMark agent={agent} size={18} cage={cageOf(agentPaneOf(tab))} /> : <Terminal aria-hidden="true" />}</span>,
       ...(busyStatus(status) ? { hint: t(STATUS_WORD[status]) } : {}),
       current: tab.tab_id === selectedPane.tab_id,
       run: () => {

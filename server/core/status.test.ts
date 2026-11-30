@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../shared/protocol.ts";
+import { cageAgents } from "../claude-cage.ts";
 import * as claudeStore from "../claude-store.ts";
 import * as conversation from "../conversation.ts";
 import * as herdr from "../herdr/client.ts";
@@ -2746,4 +2747,40 @@ describe("a Claude turn at rest while its teammate works, with no turn_duration 
     expect(h.status.queueHeld(h.pane.pane_id, true)).toBe(false);
   });
 
+});
+
+describe("the Claude Cage mark of a pane", () => {
+  const cage = { pid: 7, argv: ["claude-cage", "claude"] };
+
+  it("is in the snapshot of a Claude pane Cage runs, and of no other pane", async () => {
+    const inCage = { ...claude, pane_id: "w1:cage", terminal_id: "t-cage" };
+    const plain = { ...claude, pane_id: "w1:plain", terminal_id: "t-plain" };
+    // Cage's launcher without a Claude label yet: no mark until herdr calls the pane Claude
+    const unlabelled = { ...claude, agent: null, pane_id: "w1:bare", terminal_id: "t-bare" };
+    const launcher = spyOn(cageAgents, "launcherOf").mockImplementation((paneId) => paneId === inCage.pane_id || paneId === unlabelled.pane_id ? cage : null);
+    const h = hub();
+    try {
+      h.herdrSays(inCage, plain, unlabelled);
+      const marked = (await h.snapshot()).panes.map((pane) => [pane.pane_id, pane.claude_cage]);
+      expect(marked).toEqual([["w1:cage", true], ["w1:plain", undefined], ["w1:bare", undefined]]);
+      launcher.mockImplementation(() => null);
+      expect((await h.snapshot()).panes.every((pane) => !Object.hasOwn(pane, "claude_cage"))).toBe(true);
+    } finally {
+      launcher.mockRestore();
+    }
+  });
+
+  it("has the snapshot read again when Cage's panes change, as every other change of a pane's agent does", async () => {
+    let changed: (() => void) | undefined;
+    const watch = spyOn(cageAgents, "onChange").mockImplementation((listener) => { changed = listener; return () => {}; });
+    const h = hub();
+    try {
+      expect(changed).toBeDefined();
+      expect(h.sessionChanges()).toBe(0);
+      changed!();
+      expect(h.sessionChanges()).toBe(1);
+    } finally {
+      watch.mockRestore();
+    }
+  });
 });

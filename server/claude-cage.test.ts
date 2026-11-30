@@ -317,6 +317,60 @@ esac
     void h.agents.stop();
   });
 
+  it("tells its listeners once when a pane enters or leaves Cage, and not while the panes stay the same", async () => {
+    const h = harness();
+    let told = 0;
+    const stopListening = h.agents.onChange(() => { told++; });
+    const launcher = spawnProcess();
+    h.panes.set("p1", { cwd: CWD, launcher });
+    await h.agents.tick();
+    expect(h.agents.launcherOf("p1")?.pid).toBe(launcher.pid);
+    expect(told).toBe(1);
+    await h.agents.tick();
+    await h.agents.tick();
+    expect(told).toBe(1);
+    // Claude ends in Cage and a plain Claude runs in the same pane: the launcher is gone
+    h.panes.get("p1")!.launcher = null;
+    await h.agents.tick();
+    expect(h.agents.launcherOf("p1")).toBeNull();
+    expect(told).toBe(2);
+    await h.agents.tick();
+    expect(told).toBe(2);
+    // a pane that leaves herdr while in Cage
+    h.panes.get("p1")!.launcher = launcher;
+    await h.agents.tick();
+    expect(told).toBe(3);
+    h.panes.delete("p1");
+    await h.agents.tick();
+    expect(told).toBe(4);
+    // a listener that stopped hears nothing
+    stopListening();
+    h.panes.set("p2", { cwd: CWD, launcher });
+    await h.agents.tick();
+    expect(h.agents.launcherOf("p2")?.pid).toBe(launcher.pid);
+    expect(told).toBe(4);
+    await h.agents.stop();
+  });
+
+  it("tells a listener of the panes already in Cage when this process starts", async () => {
+    const h = harness();
+    const launcher = spawnProcess();
+    h.panes.set("p1", { cwd: CWD, launcher });
+    await h.agents.tick();
+    // a restarted server: a new tracker that has told nobody yet
+    const restarted = new CageAgents({ snapshot: async () => ({ panes: [{ pane_id: "p1", agent: "claude", agent_status: "idle", cwd: CWD }] }), processes: async () => [{ pid: launcher.pid, argv: [command, "claude"] }], report: async () => undefined, release: async () => undefined, startedAt: processStartedAtAsync, executable: () => null, installed: () => true, asking: async () => false });
+    let told = 0;
+    restarted.onChange(() => { told++; });
+    restarted.start(h.stateDir);
+    await restarted.tick();
+    expect(restarted.launcherOf("p1")?.pid).toBe(launcher.pid);
+    expect(told).toBe(1);
+    await restarted.tick();
+    expect(told).toBe(1);
+    await restarted.stop();
+    await h.agents.stop();
+  });
+
   it("logs nothing while this machine's herdr is not running", async () => {
     const stateDir = mkdtempSync(join(root, "state-"));
     const agents = new CageAgents({ snapshot: async () => { throw new HerdrError("connect_failed", "cannot reach herdr"); }, installed: () => true } as unknown as CageDeps);

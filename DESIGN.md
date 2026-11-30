@@ -1559,6 +1559,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   rather than another app's policy; at `<=480px` both go with the other header pills.
 
 ### Sidebar roster row and footer
+- **Claude Cage mark** (`.agent-mark.is-cage`, AgentMark's `cage`): a pane that runs Claude Code through
+  Claude Cage (`claude_cage` on the snapshot's pane) wears the Claude mark with a blue tile (`#2563EB`,
+  4.7:1 against the glyph; `--cage-blue` for the Mono rule) in place of the orange one. Under Mono the tile is hidden as for any Claude mark
+  and the glyph is that blue instead of the text color. Every mark of one pane shows it (the Agents rows,
+  the workspace's agent rows, the tabs and their lists, the pane list, the palette's pane rows, the inbox
+  avatars, the droplet, the header title, the composer's pill, the chat's empty state and its search); the
+  settings, usage, setup and agent picker marks name no pane and stay orange. Where the mark is
+  `aria-hidden`, the row's hidden kind word (and the header's group label, the tab's description) says
+  **Claude Cage**, a product name that is not translated. No coding-agent app marks a Cage pane; the blue is
+  a plain recolor of the brand mark, with no pixels copied.
 - No top bar. The sidebar opens with the plan panel (when Settings puts it there), the PC workspace groups and a separate **Agents** list spanning the connected PCs. A workspace starts from the `+` on its PC's header (the lone Host's **New workspace** row, below), from the `+` beside the logo that a desktop's One line rows draw for the selected PC, or from the **New workspace**
   button in the dashed **No workspaces yet** box of an empty PC. **Add PC** lives in Settings →
   Remote PCs and in the command palette. Search, as in finding anything and acting on it (panes by

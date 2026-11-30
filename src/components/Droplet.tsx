@@ -178,7 +178,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
         onPointerUp={(event) => endPress(event, false)}
         onPointerCancel={(event) => endPress(event, true)}
       >
-        <span className="droplet-mark">{current.agent ? <AgentMark agent={current.agent} size={22} /> : <span className="droplet-mark-blank" />}</span>
+        <span className="droplet-mark">{current.agent ? <AgentMark agent={current.agent} size={22} cage={current.cage === true} /> : <span className="droplet-mark-blank" />}</span>
         <span className="droplet-text">
           <span className="droplet-title">{current.title}</span>
           <span className="droplet-detail">{detail}</span>

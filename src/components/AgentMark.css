@@ -6,6 +6,11 @@
   fill: currentColor;
 }
 
+/* a Claude Cage pane's mark stays blue (AgentMark.tsx CAGE_BLUE, `--cage-blue`) with no tile behind it */
+[data-marks="mono"] .agent-mark.is-cage .agent-mark-glyph {
+  fill: var(--cage-blue);
+}
+
 [data-marks="mono"] .agent-mark.is-brand:not(.claude) svg {
   filter: grayscale(1);
 }

@@ -46,6 +46,8 @@
   --primary-hover: #f6bb55;
   --primary-text: #1b1407;
   --primary-tint: rgba(240, 168, 48, 0.16);
+  /* the tile of a Claude Cage pane's Claude mark (AgentMark.tsx), the same blue in every theme */
+  --cage-blue: #2563eb;
   --status-idle: #9b9183;
   --status-working: #6cb8d6;
   --status-blocked: #ff7b70;

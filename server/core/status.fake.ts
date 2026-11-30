@@ -128,6 +128,7 @@ export function hub<Owner = unknown, Lease = unknown>(path = transcript, queued?
       const frame = frames.filter((seen) => seen.type === "pane-status").at(-1);
       return { status: frame?.agent_status, tasks: frame?.background_tasks ?? 0, bg: frame?.background_wait === true };
     },
+    sessionChanges: () => frames.filter((seen) => seen.type === "session-changed").length,
     poll: () => status.claudeAgents.poll(),
     settle: async () => { await Promise.all(lookups); await Promise.all(polls); },
   };

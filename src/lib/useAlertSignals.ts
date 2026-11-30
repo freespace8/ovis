@@ -49,6 +49,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
       machineId: machine.id,
       paneId: pane.pane_id,
       agent: pane.agent ?? null,
+      ...(pane.claude_cage === true ? { cage: true as const } : {}),
       title: alertPaneTitle(pane),
       machine: machinesRef.current.length > 1 ? machine.name : null,
       kind,
