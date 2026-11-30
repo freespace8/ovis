@@ -44,6 +44,7 @@ import { servedStatus } from "./approvals/codex.ts";
 import { codexFreshSession, codexHistorySegments, createCodexTranscriptParser, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread } from "./codex.ts";
 import { awaited, CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, finish, finishAsync, forgetOmpBlobTypes, InlinePictureScan, MAX_IMAGE_BYTES, ompBlobAnchor, ompBlobDigest, ompBlobPictureSteps, type Steps } from "./codex-images.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
+import { cageLauncher, cageTranscript, type CageLauncher } from "./claude-cage.ts";
 import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, claudeTranscriptFile, darwinProcess, defaultClaudeConfigDir, forgetClaudeSessionFile, forgetClaudeSessions, hintedClaudeConfigDir, isClaudeProcess, jobClaude, processClaudeConfigDir, windowsShellClaude } from "./claude-store.ts";
 import { coreSocket } from "./herdr-core/core-socket.ts";
 import { coreAcp, coreSocketPath } from "./herdr-core/runtime.ts";
@@ -1995,12 +1996,13 @@ async function dshForeground(known: KnownProcesses): Promise<{ foreground_proces
 async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: string, panes?: HerdrPane[], opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string, known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number): Promise<ResolvedTranscript> {
   const paneId = pane.pane_id;
   let agent = resolveAgent(pane).agent ?? "";
+  let cage: CageLauncher | null = null;
   // herdr names no agent for this pane: a session report an earlier agent left behind says
   // nothing about what runs now, so the pane's processes are asked before it is followed.
   // A pane herdr does label is not asked: the lookup would cost every transcript lookup an RPC (and
   // a process-table read on Windows), and a gjc below another agent would take its chat.
   if (!pane.agent) {
-    const info = known !== undefined ? { process_info: known ?? undefined } : await herdrRpc<{ process_info?: { shell_pid?: number; foreground_processes?: { argv?: unknown }[] } }>(
+    const info = known !== undefined ? { process_info: known ?? undefined } : await herdrRpc<{ process_info?: { shell_pid?: number; foreground_processes?: { pid?: number; argv?: unknown }[] } }>(
       "pane.process_info", { pane_id: paneId },
     ).catch(() => null);
     const foreground = info?.process_info?.foreground_processes ?? [];
@@ -2017,6 +2019,8 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
       agent = "kiro";
       if (known === undefined) known = (info?.process_info as KnownProcesses) ?? null;
     }
+    // Claude run through Claude Cage: herdr sees only the `claude-cage` on this PC
+    else if ((cage = cageLauncher(foreground)) !== null) agent = "claude";
     else if (await paneCodexProcess(paneId, (info?.process_info as ProcessInfo | undefined) ?? null) !== null) agent = "codex";
   }
   if ((agent === "muse" || agent === "letta" || agent === "dsh" || agent === "dsh-tui" || agent === "kiro") && known === undefined) known = (await paneProcessInfo(paneId).catch(() => undefined)) ?? null;
@@ -2074,6 +2078,9 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
       if (!path) throw new ConversationUnavailable("no_session_path");
       const codexFile = proofs.get(path);
       return { source: "codex-transcript", path, codexHome: home, ...(codexFile === undefined ? {} : { codexFile }) };
+    }
+    if (agent === "claude" && cage !== null) {
+      return { source: "claude-transcript", path: (await cageTranscript(cage, [cwd, pane.foreground_cwd])).path };
     }
     if (agent === "claude") {
       const proofs = new Map<string, string>();
