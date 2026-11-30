@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CageAgents, cageLauncher, type CageDeps } from "./claude-cage.ts";
 import { claudeProjectDir } from "./claude-store.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
+import { HerdrError } from "./herdr/client.ts";
 import { processStartedAtAsync } from "./process-start.ts";
 
 const argv = (...words: string[]) => [{ pid: 7, argv: words }];
@@ -314,6 +315,17 @@ esac
     expect(existsSync(join(parent, "2147483000"))).toBe(false);
     void next.stop();
     void h.agents.stop();
+  });
+
+  it("logs nothing while this machine's herdr is not running", async () => {
+    const stateDir = mkdtempSync(join(root, "state-"));
+    const agents = new CageAgents({ snapshot: async () => { throw new HerdrError("connect_failed", "cannot reach herdr"); }, installed: () => true } as unknown as CageDeps);
+    agents.start(stateDir);
+    const logged = spyOn(console, "error");
+    await agents.tick();
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
+    await agents.stop();
   });
 });
 

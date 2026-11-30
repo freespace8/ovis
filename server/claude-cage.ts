@@ -23,7 +23,7 @@ import { appendFileSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFile
 import { basename, dirname, join } from "node:path";
 import { claudeForegroundSession, claudeProjectDir } from "./claude-store.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
-import { paneProcessInfo, paneRead, paneReleaseAgent, paneReportAgent, sessionSnapshot, type PaneAgentReport } from "./herdr/client.ts";
+import { HerdrError, paneProcessInfo, paneRead, paneReleaseAgent, paneReportAgent, sessionSnapshot, type PaneAgentReport } from "./herdr/client.ts";
 import { processAlive, processStartedAtAsync } from "./process-start.ts";
 
 /** The commands `claude-cage --help` lists, which launch no Claude; any other first word is an account's name. */
@@ -342,6 +342,8 @@ export class CageAgents {
       }
       await this.follow(rows);
     } catch (error) {
+      // this machine's herdr is not running: no pane to track, the next pass asks again
+      if (error instanceof HerdrError && error.code === "connect_failed") return;
       console.error("claude-cage: tracking panes failed:", error);
     } finally {
       this.ticking = false;
