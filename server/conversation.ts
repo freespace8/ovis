@@ -44,7 +44,7 @@ import { servedStatus } from "./approvals/codex.ts";
 import { codexFreshSession, codexHistorySegments, createCodexTranscriptParser, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread } from "./codex.ts";
 import { awaited, CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, finish, finishAsync, forgetOmpBlobTypes, InlinePictureScan, MAX_IMAGE_BYTES, ompBlobAnchor, ompBlobDigest, ompBlobPictureSteps, type Steps } from "./codex-images.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
-import { cageLauncher, cageTranscript, type CageLauncher } from "./claude-cage.ts";
+import { cageAgents, cageLauncher } from "./claude-cage.ts";
 import { AmbiguousClaudeStore, claudeAttachSession, claudeProcessSession, claudeTranscriptFile, darwinProcess, defaultClaudeConfigDir, forgetClaudeSessionFile, forgetClaudeSessions, hintedClaudeConfigDir, isClaudeProcess, jobClaude, processClaudeConfigDir, windowsShellClaude } from "./claude-store.ts";
 import { coreSocket } from "./herdr-core/core-socket.ts";
 import { coreAcp, coreSocketPath } from "./herdr-core/runtime.ts";
@@ -1465,7 +1465,9 @@ export function agentProcesses<T extends { argv?: readonly string[] | null; argv
     return ["node", "bun", "python", "python3"].includes(runtime) && programName(argv[1] ?? "") === agent
       || ["node", "bun"].includes(runtime) && NPM_ENTRIES[agent]?.test(argv[1] ?? "") === true;
   });
-  return [...native, ...interpreted.filter((entry) => !native.includes(entry))];
+  // Claude run through Claude Cage: this PC's process is the launcher
+  const cage = agent === "claude" ? processes.filter((entry) => cageLauncher([{ pid: (entry as { pid?: unknown }).pid, argv: entry.argv }]) !== null) : [];
+  return [...native, ...interpreted.filter((entry) => !native.includes(entry)), ...cage.filter((entry) => !native.includes(entry))];
 }
 
 const JOB_DEPTH = 6;
@@ -1731,6 +1733,10 @@ export async function claudePaneSession(pane: HerdrPane): Promise<{ path: string
   let pid: number | null = null;
   let attach = false;
   try {
+    if (cageAgents.launcherOf(pane.pane_id) !== null) {
+      const { path, startedAt } = await cageAgents.transcript(pane.pane_id);
+      return { path, startedAt, pid: null };
+    }
     const path = await claudeTranscriptPath(pane.pane_id, [pane.cwd, pane.foreground_cwd], (found, attached) => { pid = found; attach = attached; });
     // an attach client starts after the job it shows: its start would leave the job's earlier background work lost (#1645)
     return { path, startedAt: pid === null || attach ? null : await processStartedAtAsync(pid), pid };
@@ -1996,7 +2002,9 @@ async function dshForeground(known: KnownProcesses): Promise<{ foreground_proces
 async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: string, panes?: HerdrPane[], opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string, known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number): Promise<ResolvedTranscript> {
   const paneId = pane.pane_id;
   let agent = resolveAgent(pane).agent ?? "";
-  let cage: CageLauncher | null = null;
+  // a pane that runs Claude through Claude Cage, which herdr was told is Claude (claude-cage.ts)
+  const cage = cageAgents.launcherOf(paneId);
+  if (cage !== null) agent = "claude";
   // herdr names no agent for this pane: a session report an earlier agent left behind says
   // nothing about what runs now, so the pane's processes are asked before it is followed.
   // A pane herdr does label is not asked: the lookup would cost every transcript lookup an RPC (and
@@ -2019,8 +2027,6 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
       agent = "kiro";
       if (known === undefined) known = (info?.process_info as KnownProcesses) ?? null;
     }
-    // Claude run through Claude Cage: herdr sees only the `claude-cage` on this PC
-    else if ((cage = cageLauncher(foreground)) !== null) agent = "claude";
     else if (await paneCodexProcess(paneId, (info?.process_info as ProcessInfo | undefined) ?? null) !== null) agent = "codex";
   }
   if ((agent === "muse" || agent === "letta" || agent === "dsh" || agent === "dsh-tui" || agent === "kiro") && known === undefined) known = (await paneProcessInfo(paneId).catch(() => undefined)) ?? null;
@@ -2080,7 +2086,7 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
       return { source: "codex-transcript", path, codexHome: home, ...(codexFile === undefined ? {} : { codexFile }) };
     }
     if (agent === "claude" && cage !== null) {
-      return { source: "claude-transcript", path: (await cageTranscript(cage, [cwd, pane.foreground_cwd])).path };
+      return { source: "claude-transcript", path: (await cageAgents.transcript(paneId)).path };
     }
     if (agent === "claude") {
       const proofs = new Map<string, string>();

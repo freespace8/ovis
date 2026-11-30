@@ -812,6 +812,18 @@ export async function paneSendText(paneId: string, text: string, socketPath?: st
   await herdrRpc("pane.send_text", { pane_id: paneId, text }, socketPath, undefined, guard);
 }
 
+/** herdr's PaneReportAgentParams: an agent's own state for a pane, which herdr's label and status then follow. */
+export type PaneAgentReport = { pane_id: string; source: string; agent: string; state: "idle" | "working" | "blocked" | "unknown"; seq: number; agent_session_id: string };
+
+export async function paneReportAgent(params: PaneAgentReport, socketPath?: string): Promise<void> {
+  await herdrRpc("pane.report_agent", params, socketPath);
+}
+
+/** Takes back what the same `source` reported (herdr's PaneReleaseAgentParams). */
+export async function paneReleaseAgent(params: { pane_id: string; source: string; agent: string; seq: number }, socketPath?: string): Promise<void> {
+  await herdrRpc("pane.release_agent", params, socketPath);
+}
+
 /**
  * herdr's own agent.prompt: pastes `text` into the pane's agent (bracketed), then its
  * Enter 300ms later, and returns after the Enter. Refuses with agent_blocked while the

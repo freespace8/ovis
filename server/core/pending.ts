@@ -24,7 +24,8 @@ import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../shared/protocol.ts";
 import { typingGuards } from "../input-guard.ts";
-import { claudeForegroundSession, isClaudeProcess } from "../claude-store.ts";
+import { foregroundClaudeSession } from "../claude-cage.ts";
+import { isClaudeProcess } from "../claude-store.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, type ProcessInfo } from "../herdr/client.ts";
 import { bindCommandProcess, claudeHeldIsGrey, codexQuestionsCollapsed, isClaudeHeld, heldCandidate, noteSubmitted, parseInteractivePrompt, piRunsCommand, piListsTemplate, prepareCommandSend, shownInputBox } from "../prompt.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
@@ -550,7 +551,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     for (let attempt = 1; ; attempt++) {
       const { pid, held } = await pick(info);
       const processBirth = pid === null ? null : await processStartedAtAsync(pid);
-      const claudeSession = base.agent === "claude" ? await claudeForegroundSession(info?.foreground_processes ?? []) : null;
+      const claudeSession = base.agent === "claude" ? await foregroundClaudeSession(info?.foreground_processes ?? []) : null;
       const after = await paneProcessInfo(paneId);
       const settled = inFront(after, pid);
       if (settled || attempt === 3) {
@@ -599,7 +600,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     if (pid == null && session === null && !agentOnly) return;
     const foreground = await inFront();
     if (session !== null) {
-      if ((await claudeForegroundSession(foreground) ?? await claudeForegroundSession(foreground)) !== session) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+      if ((await foregroundClaudeSession(foreground) ?? await foregroundClaudeSession(foreground)) !== session) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
       await inFront();
     }
     await sameStart(pinned);

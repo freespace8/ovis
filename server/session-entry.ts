@@ -22,5 +22,5 @@ const token = randomBytes(32).toString("hex");
 const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, stateDir, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }) });
 process.send?.({ type: "ready", port: server.port, token });
 for await (const _chunk of Bun.stdin.stream()) {}
-server.stop();
+await server.stop();
 process.exit(0);

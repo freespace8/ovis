@@ -39,6 +39,7 @@ import { SessionLinks } from "./session-links.ts";
 import type { SeenFinish } from "../shared/seen.ts";
 import { TailnetIdentitySource } from "./tailscale.ts";
 import { SHELL_AGENTS, ShellAgentLocator } from "./shell-agent.ts";
+import { cageAgents } from "./claude-cage.ts";
 import { AgentDetector, catalogLocator, defaultLoginProbe } from "./agent-catalog-detect.ts";
 import { InstalledLookup } from "./installed-lookup.ts";
 import { agentCatalogFor } from "./agent-catalog-routes.ts";
@@ -615,6 +616,7 @@ export function createServer(
   const portalGuards = () => ({ tokenSet: token !== "", serveOnly });
 
   const shellAgents = options.shellAgents ?? new ShellAgentLocator({ probe: null });
+  cageAgents.start(stateDir);
   const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
   const catalogPlatformHere = catalogPlatform(process.platform);
   // the agent's version as the catalog reads it (its version flag, kept per executable): none read is none supported
@@ -1016,6 +1018,7 @@ export function createServer(
       safetyLog?.close();
       void usageLogin.stopAll();
       void shellAgents.stop();
+      const releasingCage = cageAgents.stop();
       useApprovalHub(null);
       codexServers.stop();
       approvals.stop();
@@ -1035,7 +1038,7 @@ export function createServer(
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
-      return Promise.all([seen.close(), stoppingMachines]).then(() => undefined);
+      return Promise.all([seen.close(), stoppingMachines, releasingCage]).then(() => undefined);
     },
   };
 }
