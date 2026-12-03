@@ -130,7 +130,7 @@ async function fixture(run: (f: {
         agent_session: f.session ? { agent: "opencode", source: "herdr:opencode", kind: "id", value: f.session } : null,
       };
       if (req.method.startsWith("pane.send")) f.sent.push(req.method);
-      const result = req.method === "session.snapshot" ? { snapshot: { panes: f.closed ? [] : [pane], layouts: [] } } : { read: { text: "" } };
+      const result = req.method === "session.snapshot" ? { snapshot: { panes: f.closed ? [] : [pane], agents: [], layouts: [] } } : { read: { text: "" } };
       const hold = req.method === "session.snapshot" ? f.snapshot : undefined;
       if (hold) f.snapshot = undefined;
       if (hold) void hold().then(() => socket.end(`${JSON.stringify({ id: req.id, result })}\n`));

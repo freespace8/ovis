@@ -148,7 +148,7 @@ describe("Hermes result outcomes", () => {
         if (!input.includes("\n")) return;
         const request = JSON.parse(input) as { id: string; method: string };
         const result = request.method === "session.snapshot"
-          ? { snapshot: { panes: [{ pane_id: paneId, agent: "hermes", agent_status: "idle" }], layouts: [] } }
+          ? { snapshot: { panes: [{ pane_id: paneId, agent: "hermes", agent_status: "idle" }], agents: [], layouts: [] } }
           : { read: { text: screen } };
         socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
       });
@@ -222,7 +222,7 @@ describe("Hermes result outcomes", () => {
         if (request.method === "session.snapshot") snapshots++;
         if (request.method === "pane.process_info") processReads++;
         const result = request.method === "session.snapshot"
-          ? { snapshot: { panes: [{ pane_id: paneId, agent: "hermes", agent_status: "idle" }], layouts: [] } }
+          ? { snapshot: { panes: [{ pane_id: paneId, agent: "hermes", agent_status: "idle" }], agents: [], layouts: [] } }
           : { read: { text: screen } };
         socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
       });

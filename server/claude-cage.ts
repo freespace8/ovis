@@ -7,8 +7,9 @@
  * and every running interactive Claude writes `sessions/<vm pid>.json` there. The record follows
  * /clear and /resume (live-verified), so the record names the session, and it names the state too
  * (`status`: busy, waiting). herdr sees only the `claude-cage` process, so CageAgents reports each such
- * pane to herdr as a Claude (`pane.report_agent`, released when the launcher ends): every code path that
- * reads herdr's label then treats the pane as Claude. This server process owns one herdr session (a bridge
+ * pane to herdr (`pane.report_agent`, released when the launcher ends) under the label CAGE_AGENT, which every read
+ * from herdr in server/herdr/client.ts and server/collector.ts names Claude: every code path that reads herdr's
+ * label then treats the pane as Claude. This server process owns one herdr session (a bridge
  * process is started per session), so the reports reach the session that owns the pane.
  *
  * A launcher is pinned to the record it first matched (the first one in its folder that started after the
@@ -23,7 +24,7 @@ import { appendFileSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFile
 import { basename, dirname, join } from "node:path";
 import { claudeForegroundSession, claudeProjectDir } from "./claude-store.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
-import { HerdrError, paneProcessInfo, paneRead, paneReleaseAgent, paneReportAgent, sessionSnapshot, type PaneAgentReport } from "./herdr/client.ts";
+import { CAGE_AGENT, HerdrError, paneProcessInfo, paneRead, paneReleaseAgent, paneReportAgent, sessionSnapshot, type PaneAgentReport } from "./herdr/client.ts";
 import { processAlive, processStartedAtAsync } from "./process-start.ts";
 
 /** The commands `claude-cage --help` lists, which launch no Claude; any other first word is an account's name. */
@@ -271,7 +272,7 @@ export class CageAgents {
 
   private async release(paneId: string): Promise<void> {
     try {
-      await this.deps.release({ pane_id: paneId, source: SOURCE, agent: "claude", seq: this.nextSeq() });
+      await this.deps.release({ pane_id: paneId, source: SOURCE, agent: CAGE_AGENT, seq: this.nextSeq() });
     } catch (error) {
       console.error(`claude-cage: could not release pane ${paneId}:`, error);
     }
@@ -401,7 +402,7 @@ export class CageAgents {
         const wanted = `${state}\t${record.sessionId}`;
         if (tracked.reported !== wanted || row?.agent !== "claude" || row.agent_status !== state) {
           try {
-            await this.deps.report({ pane_id: paneId, source: SOURCE, agent: "claude", state, seq: this.nextSeq(), agent_session_id: record.sessionId });
+            await this.deps.report({ pane_id: paneId, source: SOURCE, agent: CAGE_AGENT, state, seq: this.nextSeq(), agent_session_id: record.sessionId });
             tracked.reported = wanted;
           } catch (error) {
             console.error(`claude-cage: could not report pane ${paneId}:`, error);

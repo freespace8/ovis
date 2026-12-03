@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CageAgents, cageLauncher, type CageDeps } from "./claude-cage.ts";
 import { claudeProjectDir } from "./claude-store.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
-import { HerdrError } from "./herdr/client.ts";
+import { agentLabel, CAGE_AGENT, HerdrError } from "./herdr/client.ts";
 import { processStartedAtAsync } from "./process-start.ts";
 
 const argv = (...words: string[]) => [{ pid: 7, argv: words }];
@@ -72,11 +72,12 @@ esac
     const labels = new Map<string, { agent: string | null; status: string | null }>();
     const asking = { value: false };
     const deps: CageDeps = {
-      snapshot: async () => ({ panes: [...panes].map(([pane_id, pane]) => ({ pane_id, cwd: pane.cwd, foreground_cwd: pane.cwd, agent: labels.get(pane_id)?.agent ?? null, agent_status: labels.get(pane_id)?.status ?? null })) }),
+      // as sessionSnapshot reads herdr's labels
+      snapshot: async () => ({ panes: [...panes].map(([pane_id, pane]) => ({ pane_id, cwd: pane.cwd, foreground_cwd: pane.cwd, agent: agentLabel(labels.get(pane_id)?.agent ?? null), agent_status: labels.get(pane_id)?.status ?? null })) }),
       processes: async (paneId) => { const launcher = panes.get(paneId)!.launcher; return launcher === null ? [] : [{ pid: launcher.pid, argv: [command, "claude"] }]; },
       report: async (params) => {
         calls.push({ method: "pane.report_agent", params });
-        labels.set(params.pane_id, { agent: "claude", status: params.state });
+        labels.set(params.pane_id, { agent: params.agent, status: params.state });
       },
       release: async (params) => {
         calls.push({ method: "pane.release_agent", params });
@@ -132,7 +133,7 @@ esac
     record(vm.pid, ID(1), (await launcherStart(launcher)) + 1000);
     await settle(h, () => reports(h.calls, "p1").length > 0);
     expect(reports(h.calls, "p1")).toEqual([`idle ${ID(1)}`]);
-    expect(h.calls[0]!.params).toMatchObject({ pane_id: "p1", source: SOURCE, agent: "claude" });
+    expect(h.calls[0]!.params).toMatchObject({ pane_id: "p1", source: SOURCE, agent: CAGE_AGENT });
     expect(h.agents.launcherOf("p1")?.pid).toBe(launcher.pid);
 
     record(vm.pid, ID(1), (await launcherStart(launcher)) + 1000, { status: "busy" });
@@ -151,7 +152,7 @@ esac
 
     h.panes.get("p1")!.launcher = null;
     await settle(h, () => h.calls.some((call) => call.method === "pane.release_agent"));
-    expect(h.calls.at(-1)).toMatchObject({ method: "pane.release_agent", params: { pane_id: "p1", source: SOURCE, agent: "claude" } });
+    expect(h.calls.at(-1)).toMatchObject({ method: "pane.release_agent", params: { pane_id: "p1", source: SOURCE, agent: CAGE_AGENT } });
     expect(h.agents.launcherOf("p1")).toBeNull();
     await h.agents.stop();
     rmSync(join(config, "sessions", `${vm.pid}.json`));

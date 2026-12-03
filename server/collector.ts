@@ -1,5 +1,5 @@
 import type { AgentStatus, HerdrPane } from "../shared/protocol.ts";
-import { focusFromMove, HerdrError, sessionSnapshot, subscribeEvents, type EventFrame, type Subscription } from "./herdr/client.ts";
+import { agentLabel, focusFromMove, HerdrError, sessionSnapshot, subscribeEvents, type EventFrame, type Subscription } from "./herdr/client.ts";
 
 /**
  * herdr's subscription surface (verified against protocol 22):
@@ -124,7 +124,7 @@ export function parseStatusFrame(frame: EventFrame): { paneId: string; status: A
   if (frame.event !== "pane.agent_status_changed") return null;
   const data = frame.data as { pane_id?: unknown; agent_status?: unknown; agent?: unknown; display_agent?: unknown } | undefined;
   if (typeof data?.pane_id !== "string" || typeof data.agent_status !== "string") return null;
-  return { paneId: data.pane_id, status: data.agent_status as AgentStatus, agent: typeof data.agent === "string" ? data.agent : null, displayAgent: typeof data.display_agent === "string" ? data.display_agent : null };
+  return { paneId: data.pane_id, status: data.agent_status as AgentStatus, agent: agentLabel(typeof data.agent === "string" ? data.agent : null), displayAgent: typeof data.display_agent === "string" ? data.display_agent : null };
 }
 
 export type StructureEvent =
@@ -145,7 +145,7 @@ export function parseStructureFrame(frame: EventFrame): StructureEvent | null {
       return typeof data.pane_id === "string" ? { kind: "structure-changed", closed: data.pane_id } : { kind: "structure-changed" };
     case "pane_moved":
       return typeof data.previous_pane_id === "string" && typeof data.pane?.pane_id === "string" && typeof data.pane.agent_status === "string"
-        ? { kind: "structure-changed", moved: { previousPaneId: data.previous_pane_id, paneId: data.pane.pane_id, status: data.pane.agent_status as AgentStatus, agent: typeof data.pane.agent === "string" ? data.pane.agent : null } }
+        ? { kind: "structure-changed", moved: { previousPaneId: data.previous_pane_id, paneId: data.pane.pane_id, status: data.pane.agent_status as AgentStatus, agent: agentLabel(typeof data.pane.agent === "string" ? data.pane.agent : null) } }
         : { kind: "structure-changed" };
     case "pane_created":
       // herdr's frame carries the pane; herdr-core's names only its ID, nothing of its status

@@ -40,6 +40,7 @@ beforeEach(() => {
         if (request.method === "session.snapshot") {
           answer({ snapshot: {
             panes: [{ pane_id: "p", terminal_id: "t" }],
+            agents: [],
             layouts: [{ panes: [{ pane_id: "p", rect: { width: 80, height: 24 } }] }],
           } });
         } else if (request.method === "pane.read") {

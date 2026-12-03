@@ -3143,7 +3143,7 @@ describe("Claude's suggestion on a prompt poll", () => {
         const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string; params: { format?: string } };
         const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
         if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: status }], layouts: [] } });
+          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: status }], agents: [], layouts: [] } });
         }
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         reads.push(request.params.format ?? "");
@@ -3213,7 +3213,7 @@ describe("gjc's and omp's suggestion on a prompt poll", () => {
         const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
         const scrollAt = (rows: number | null) => rows === null ? null : { offset_from_bottom: rows, max_offset_from_bottom: 100, viewport_rows: 40 };
         if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(offset) }], layouts: [] } });
+          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent, agent_status: status, scroll: scrollAt(offset) }], agents: [], layouts: [] } });
         }
         if (request.method === "pane.get") {
           reads.push("scroll");
@@ -3339,7 +3339,7 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
         const request = JSON.parse(input.split("\n")[0]!) as { id: string; method: string };
         const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
         if (request.method === "session.snapshot") {
-          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], layouts: [] } });
+          return answer({ snapshot: { panes: [{ pane_id: "p_1", agent: "claude", agent_status: "blocked" }], agents: [], layouts: [] } });
         }
         if (request.method !== "pane.read") throw new Error(`unexpected fixture RPC: ${request.method}`);
         answer({ read: { text: SCREEN } });
@@ -4498,7 +4498,7 @@ describe("an answer and the menu it was made for", () => {
         const answer = (result: unknown) => socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
         const snapshotDelay = request.method === "session.snapshot" ? pane.nextSnapshotDelay : undefined;
         if (snapshotDelay !== undefined) pane.nextSnapshotDelay = undefined;
-        if (request.method === "session.snapshot") return void setTimeout(() => answer({ snapshot: { panes: Array.from({ length: 1 + (pane.more ?? 0) }, (_, index) => ({ pane_id: `p_${index + 1}`, agent: pane.agent, agent_status: pane.status, cwd: pane.cwd, ...(pane.omo ? { agent_session: { agent: "omo", kind: "path", value: pane.omo.path } } : {}) })), layouts: [] } }), snapshotDelay ?? 0);
+        if (request.method === "session.snapshot") return void setTimeout(() => answer({ snapshot: { panes: Array.from({ length: 1 + (pane.more ?? 0) }, (_, index) => ({ pane_id: `p_${index + 1}`, agent: pane.agent, agent_status: pane.status, cwd: pane.cwd, ...(pane.omo ? { agent_session: { agent: "omo", kind: "path", value: pane.omo.path } } : {}) })), agents: [], layouts: [] } }), snapshotDelay ?? 0);
         if (request.method === "pane.read") {
           pane.onRead?.();
           if (pane.nextReadFails) {

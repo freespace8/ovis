@@ -97,7 +97,7 @@ async function withBridgedPane(run: (pane: {
       if (!buffer.includes("\n")) return;
       const request = JSON.parse(buffer.split("\n")[0]!) as { id: string; method: string; params?: { keys?: string[]; text?: string } };
       const reply = (result: unknown) => socket.end(JSON.stringify({ id: request.id, result }) + "\n");
-      if (request.method === "session.snapshot") return reply({ snapshot: { panes: [{ pane_id: id, agent: "pi", agent_status: pane.status, terminal_id: id, focused: false }], layouts: [] } });
+      if (request.method === "session.snapshot") return reply({ snapshot: { panes: [{ pane_id: id, agent: "pi", agent_status: pane.status, terminal_id: id, focused: false }], agents: [], layouts: [] } });
       if (request.method === "pane.read") {
         pane.onScreen?.();
         return reply({ read: { text: pane.screen ?? fixture.screen } });

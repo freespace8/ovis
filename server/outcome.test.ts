@@ -185,7 +185,7 @@ it("serves bounded outcomes, strips observer previews, and records only a succes
       const request = JSON.parse(input) as { id: string; method: string };
       if (request.method === "pane.read") { const run = onRead; onRead = undefined; run?.(); }
       const result = request.method === "session.snapshot"
-        ? { snapshot: { panes: [{ pane_id: paneId, agent, agent_status: status }], layouts: [] } }
+        ? { snapshot: { panes: [{ pane_id: paneId, agent, agent_status: status }], agents: [], layouts: [] } }
         : { read: { text: screen } };
       socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
     });
@@ -355,7 +355,7 @@ async function withFakeHerdr(pane: { agent: string; status: string; screen: stri
       if (request.method === "pane.process_info") processReads += 1;
       calls[request.method] = (calls[request.method] ?? 0) + 1;
       const result = request.method === "session.snapshot"
-        ? { snapshot: { panes: [{ pane_id: paneId, agent: pane.agent, agent_status: pane.status, terminal_id: pane.terminal_id, agent_session: pane.agent_session, cwd: pane.cwd }], layouts: [] } }
+        ? { snapshot: { panes: [{ pane_id: paneId, agent: pane.agent, agent_status: pane.status, terminal_id: pane.terminal_id, agent_session: pane.agent_session, cwd: pane.cwd }], agents: [], layouts: [] } }
         : request.method === "pane.process_info"
         ? { process_info: { foreground_processes: pane.pid === undefined ? [] : [{ pid: pane.pid, argv: pane.argv ?? [pane.agent] }] } }
         : request.method === "agent.get"

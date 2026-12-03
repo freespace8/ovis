@@ -27,6 +27,13 @@ describe("parseStatusFrame", () => {
     expect(parseStatusFrame(frame)).toEqual({ paneId: "w2X:p1", status: "idle", agent: "claude", displayAgent: "needs a login" });
   });
 
+  it("reads the label of a Claude run through Claude Cage as Claude", () => {
+    const frame: EventFrame = { event: "pane.agent_status_changed", data: { agent: "claude-cage", agent_status: "working", pane_id: "w2:pZ", workspace_id: "w2" } };
+    expect(parseStatusFrame(frame)).toEqual({ paneId: "w2:pZ", status: "working", agent: "claude", displayAgent: null });
+    const moved: EventFrame = { data: { type: "pane_moved", previous_pane_id: "w2:pZ", pane: { pane_id: "w3:p1", agent_status: "idle", agent: "claude-cage" } } };
+    expect(parseStructureFrame(moved)).toEqual({ kind: "structure-changed", moved: { previousPaneId: "w2:pZ", paneId: "w3:p1", status: "idle", agent: "claude" } });
+  });
+
   it("rejects frames that are not status events", () => {
     expect(parseStatusFrame({ event: "pane_exited", data: { type: "pane_exited", pane_id: "w1:p1" } })).toBeNull();
   });

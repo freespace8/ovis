@@ -14,7 +14,7 @@ import type {
   PaneFindResponse,
   PaneFindMatch,
 } from "../../shared/protocol.ts";
-import type { AgentInfo, AgentManifestInfo, AgentStartParams, PaneInfo, PaneLayoutSnapshot, PaneProcessInfo, PaneScrollInfo, TabInfo, WorkspaceInfo } from "../../shared/herdr-api.generated.ts";
+import type { AgentInfo, AgentManifestInfo, AgentSessionInfo, AgentStartParams, PaneInfo, PaneLayoutSnapshot, PaneProcessInfo, PaneScrollInfo, TabInfo, WorkspaceInfo } from "../../shared/herdr-api.generated.ts";
 import type { HerdrMethod, HerdrMethods, SingleHerdrMethod, UntypedHerdrMethod } from "./methods.ts";
 import type { HerdrIdentity } from "../../shared/machines.ts";
 import { runtimeIdentity } from "../runtime/capabilities.ts";
@@ -401,15 +401,36 @@ export async function ping(socketPath?: string, timeoutMs?: number): Promise<Her
   return { version: result.version, protocol: result.protocol, terminal_attach: attach, ...(attach ? {} : { terminal_mirror: true }), ...runtimeIdentity(result.capabilities) };
 }
 
+/**
+ * The agent label server/claude-cage.ts reports for Claude run through Claude Cage. herdr drops a report named Claude
+ * on a pane where it saw a Claude process end until it sees one start there again, which it never does for a Claude
+ * in the Cage VM; a label it does not know it takes. Every label read from herdr names it Claude.
+ */
+export const CAGE_AGENT = "claude-cage";
+
+export function agentLabel(agent: string | null): string | null {
+  return agent === CAGE_AGENT ? "claude" : agent;
+}
+
+/** A pane or agent row from herdr with its labels read through agentLabel. */
+export function withAgentLabel<T extends { agent?: string | null; agent_session?: AgentSessionInfo | null }>(row: T): T {
+  if (row.agent !== CAGE_AGENT && row.agent_session?.agent !== CAGE_AGENT) return row;
+  return {
+    ...row,
+    ...(row.agent === CAGE_AGENT ? { agent: "claude" } : {}),
+    ...(row.agent_session?.agent === CAGE_AGENT ? { agent_session: { ...row.agent_session, agent: "claude" } } : {}),
+  };
+}
+
 export async function sessionSnapshot(socketPath?: string, timeoutMs?: number): Promise<SessionSnapshot> {
-  const result = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {}, socketPath, timeoutMs);
-  return result.snapshot;
+  const { snapshot } = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {}, socketPath, timeoutMs);
+  return { ...snapshot, panes: snapshot.panes.map(withAgentLabel), agents: snapshot.agents.map(withAgentLabel) };
 }
 
 /** One pane's metadata; an unknown pane rejects with herdr's `pane_not_found`. */
 export async function paneGet(paneId: string, socketPath?: string, timeoutMs?: number): Promise<PaneInfo> {
   const result = await herdrRpc<{ pane: PaneInfo }>("pane.get", { pane_id: paneId }, socketPath, timeoutMs);
-  return result.pane;
+  return withAgentLabel(result.pane);
 }
 
 export async function agentManifests(socketPath?: string): Promise<{ manifests: AgentManifestInfo[] }> {
@@ -551,7 +572,7 @@ export async function paneMoveToNewTab(paneId: string, workspaceId: string, labe
   const result = await herdrRpc<{ move_result: { pane: PaneInfo; closed_tab_id?: string | null; closed_workspace_id?: string | null } }>("pane.move", {
     pane_id: paneId, destination: { type: "new_tab", workspace_id: workspaceId, label }, focus: false,
   }, socketPath);
-  return result.move_result;
+  return { ...result.move_result, pane: withAgentLabel(result.move_result.pane) };
 }
 
 /** Closes the tab and every pane in it; a workspace's last tab takes the workspace with it. */
@@ -805,7 +826,7 @@ export function processInfoAskedAt(info: ProcessInfo): number | undefined {
 }
 
 export async function agentGet(paneId: string, socketPath?: string): Promise<AgentInfo> {
-  return (await herdrRpc("agent.get", { target: paneId }, socketPath)).agent;
+  return withAgentLabel((await herdrRpc("agent.get", { target: paneId }, socketPath)).agent);
 }
 
 export async function paneSendText(paneId: string, text: string, socketPath?: string, guard?: () => boolean): Promise<void> {
@@ -862,7 +883,7 @@ const moveParam = (move: string | undefined): Record<string, string> => move ===
 
 export async function paneSplitForMove(paneId: string, direction: SplitPaneDirection, options: { cwd?: string; move: string }, socketPath: string): Promise<PaneInfo> {
   const result = await herdrRpc<{ pane: PaneInfo }>("pane.split", { target_pane_id: paneId, direction, focus: false, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...moveParam(options.move) }, socketPath);
-  return result.pane;
+  return withAgentLabel(result.pane);
 }
 
 /**
