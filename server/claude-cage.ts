@@ -215,6 +215,7 @@ export class CageAgents {
   private readonly listings: Listings = new Map();
   private readonly panes = new Map<string, Tracked>();
   private readonly sessions = new Map<string, Session>();
+  private readonly opening = new Map<string, Promise<Session>>();
   private readonly listeners = new Set<() => void>();
   private shown = "";
 
@@ -304,20 +305,33 @@ export class CageAgents {
     const record = tracked === undefined ? null : await this.pinned(tracked);
     if (tracked === undefined || record === null || this.folder === null) throw new ConversationUnavailable("no_session_id");
     let session = this.sessions.get(record.sessionId);
-    if (session === undefined || session.main.stopped) {
-      const command = tracked.command;
-      const remote = `${record.config}/projects/${claudeProjectDir(record.cwd)}/${record.sessionId}.jsonl`;
-      const id = record.sessionId;
-      // what the VM already holds is read whole before the first answer, so a long session does not show only its beginning
-      const size = Number((await run(command, ["run", "sh", "-c", 'stat -c %s "$1" 2>/dev/null || echo 0', "sh", remote])).trim());
-      const main = startMirror(command, remote, join(this.folder, `${id}.jsonl`), () => { if (this.sessions.get(id)?.main === main) this.retire(id); });
-      session = { id, command, launcher: tracked.launcher.pid, used: Date.now(), main, subagents: new Map(), metas: new Map() };
-      this.sessions.set(id, session);
-      if (size > 0) await reaches(main, size, FIRST_READ_MS);
-    }
+    if (session === undefined || session.main.stopped) session = await this.open(tracked, record, this.folder);
     session.used = Date.now();
     if (session.main.bytes === 0) throw new ConversationNotStarted(session.id, "claude-transcript");
     return { path: session.main.file, session: session.id, startedAt: tracked.start };
+  }
+
+  /**
+   * Starts the session's mirror. Reads that arrive while it starts wait for this one: each would otherwise start a
+   * mirror of its own, and every mirror but the last would be in no map, so nothing would ever stop it.
+   */
+  private open(tracked: Tracked, record: CageRecord, folder: string): Promise<Session> {
+    const id = record.sessionId;
+    let opening = this.opening.get(id);
+    if (opening !== undefined) return opening;
+    opening = (async () => {
+      const command = tracked.command;
+      const remote = `${record.config}/projects/${claudeProjectDir(record.cwd)}/${id}.jsonl`;
+      // what the VM already holds is read whole before the first answer, so a long session does not show only its beginning
+      const size = Number((await run(command, ["run", "sh", "-c", 'stat -c %s "$1" 2>/dev/null || echo 0', "sh", remote])).trim());
+      const main = startMirror(command, remote, join(folder, `${id}.jsonl`), () => { if (this.sessions.get(id)?.main === main) this.retire(id); });
+      const session: Session = { id, command, launcher: tracked.launcher.pid, used: Date.now(), main, subagents: new Map(), metas: new Map() };
+      this.sessions.set(id, session);
+      if (size > 0) await reaches(main, size, FIRST_READ_MS);
+      return session;
+    })().finally(() => this.opening.delete(id));
+    this.opening.set(id, opening);
+    return opening;
   }
 
   /** One pass: finds the panes that run Claude through Cage, pins and reports them, mirrors subagent files, drops what nothing asks for. */

@@ -284,6 +284,26 @@ esac
     rmSync(join(config, "sessions", `${vm.pid}.json`));
   });
 
+  it("starts one mirror for reads that arrive together, so no mirror is left running that nothing stops", async () => {
+    const h = harness();
+    const launcher = spawnProcess();
+    const vm = spawnProcess();
+    h.panes.set("p1", { cwd: CWD, launcher });
+    record(vm.pid, ID(1), (await launcherStart(launcher)) + 1000);
+    writeFileSync(transcript(ID(1)), "{\"n\":1}\n");
+    await settle(h, () => reports(h.calls, "p1").length > 0);
+    const tails = () => Bun.spawnSync(["pgrep", "-f", `^tail -c \\+1 -F ${transcript(ID(1))}$`]).stdout.toString().trim().split("\n").filter(Boolean).length;
+    const answers = await Promise.all([h.agents.transcript("p1"), h.agents.transcript("p1"), h.agents.transcript("p1")]);
+    expect(new Set(answers.map((answer) => answer.path)).size).toBe(1);
+    expect(tails()).toBe(1);
+    appendFileSync(transcript(ID(1)), "{\"n\":2}\n");
+    await until(async () => readFileSync(answers[0]!.path, "utf8"), (text) => text.endsWith("{\"n\":2}\n"));
+    expect(readFileSync(answers[0]!.path, "utf8")).toBe("{\"n\":1}\n{\"n\":2}\n");
+    await h.agents.stop();
+    await until(async () => tails(), (count) => count === 0);
+    rmSync(join(config, "sessions", `${vm.pid}.json`));
+  });
+
   it("answers a VM that is not running with ConversationUnavailable and asks it nothing", async () => {
     const h = harness();
     const launcher = spawnProcess();
