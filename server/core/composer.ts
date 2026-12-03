@@ -50,6 +50,10 @@ const RESTORED_CLEAR_SETTLE_MS = 300;
 
 const RESTORED_CLEAR_RESERVE_MS = 2_000;
 
+const CLAUDE_REPAINT_WAIT_MS = 1_000;
+
+const CLAUDE_REPAINT_POLL_MS = 50;
+
 /**
  * A message whose last word is an `@file` mention leaves the agent's file suggestions open over
  * it, and the Enter after the paste takes the suggestion instead of sending: the message stays in
@@ -349,8 +353,19 @@ export async function freeClaudeBox(paneId: string, working: boolean, authorize:
   let refused: unknown;
   const allowed = (): boolean => { try { authorize(); return true; } catch (error) { refused = error; return false; } };
   const refusal = (error: unknown): never => { throw refused ?? error; };
-  const [live, colors] = await claudeBoxReads(paneId);
+  let [live, colors] = await claudeBoxReads(paneId);
   if (!claudeInputDraft(live, colors)) return;
+  // Claude Code redraws only the cells it thinks changed, so cells it skipped can keep older text in the box
+  // (full-width characters left before its grey "Press up to edit queued messages"): text no one typed there.
+  // Ctrl+L redraws the whole screen and keeps a typed draft and a running turn (Claude Code 2.1.335).
+  authorize();
+  await paneSendKeys(paneId, ["ctrl+l"], undefined, allowed).catch(refusal);
+  for (const deadline = Date.now() + CLAUDE_REPAINT_WAIT_MS; ;) {
+    [live, colors] = await claudeBoxReads(paneId);
+    if (!claudeInputDraft(live, colors)) return;
+    if (Date.now() > deadline) break;
+    await Bun.sleep(CLAUDE_REPAINT_POLL_MS);
+  }
   if (working || automatic || claudeRestoredDraft(live, colors, lastChatSubmitted(paneId)) === null) {
     throw new InputDraftError(claudeClearableDraft(live, colors), undefined, claudeSendAnywayBox(live), claudeRefusalMessage(live));
   }

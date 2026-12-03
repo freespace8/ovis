@@ -10,9 +10,13 @@ let listener: ReturnType<typeof Bun.listen>;
 let socketBefore: string | undefined;
 let calls: { method: string; params: Record<string, unknown> }[];
 let screen: string;
+/** the box Claude draws once Ctrl+L redraws it, when that differs from the terminal's */
+let redrawn: string | null;
 let paneId: string;
 const box = (draft: string) => ["─".repeat(60), `❯ ${draft}`, "─".repeat(60)].join("\r\n");
 const writes = () => calls.filter((call) => ["agent.prompt", "pane.send_text", "pane.send_keys"].includes(call.method));
+// the redraw that comes before a draft is refused: it changes nothing in the box
+const repaint = () => ({ method: "pane.send_keys", params: { pane_id: paneId, keys: ["ctrl+l"] } });
 const submit = () => createSubmitText({
   options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
   SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
@@ -23,6 +27,7 @@ beforeEach(() => {
   paneId = `${root}:p1`;
   calls = [];
   screen = box("named draft");
+  redrawn = null;
   socketBefore = process.env["HERDR_SOCKET"];
   const socket = join(root, "herdr.sock");
   process.env["HERDR_SOCKET"] = socket;
@@ -35,7 +40,10 @@ beforeEach(() => {
         if (!socket.data.buffer.includes("\n")) return;
         const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
         calls.push({ method: request.method, params: request.params ?? {} });
-        if (request.method === "pane.send_keys") screen = box("");
+        if (request.method === "pane.send_keys") {
+          if (!(request.params?.["keys"] as string[]).includes("ctrl+l")) screen = box("");
+          else if (redrawn !== null) screen = box(redrawn);
+        }
         const result = request.method === "pane.get"
           ? { pane: { pane_id: paneId, workspace_id: "w", tab_id: "w:t1", terminal_id: paneId, cwd: root, focused: false, revision: 0, agent: "claude", agent_status: "idle" } }
           : request.method === "pane.process_info" ? { process_info: { foreground_processes: [{ pid: 2147483646, argv: ["/usr/bin/claude"], cwd: root }] } }
@@ -60,7 +68,7 @@ async function nameDraft() {
   expect(error).toBeInstanceOf(InputDraftError);
   if (!(error instanceof InputDraftError)) throw new Error("expected a draft refusal");
   expect(error.draft).toBe("named draft");
-  expect(writes()).toEqual([]);
+  expect(writes()).toEqual([repaint()]);
   return { draft: error.draft, identity: { agent: "claude", terminalId: paneId, session: null } };
 }
 
@@ -69,7 +77,7 @@ it.each(["", "replacement draft"])("Send it refuses without writes when the name
   screen = box(current);
   const error: unknown = await submit()(paneId, "named draft", "named draft", Date.now(), false, () => {}, "named draft", confirmation)
     .catch((error: unknown) => error);
-  expect(writes()).toEqual([]);
+  expect(writes()).toEqual([repaint()]);
   expect(error).toBeInstanceOf(HerdrError);
   if (!(error instanceof HerdrError)) throw new Error("expected a stale draft refusal");
   expect(error.code).toBe(current ? "input_draft" : "agent_not_ready");
@@ -79,6 +87,7 @@ it("Send it clears the still-present named draft once then prompts once", async 
   const confirmation = await nameDraft();
   await submit()(paneId, "named draft", "named draft", Date.now(), false, () => {}, "named draft", confirmation);
   expect(writes()).toEqual([
+    repaint(),
     { method: "pane.send_keys", params: { pane_id: paneId, keys: ["ctrl+k", "ctrl+u"] } },
     { method: "agent.prompt", params: { target: paneId, text: "named draft" } },
   ]);
@@ -88,5 +97,12 @@ it("Clear it and send still sends different text when the named draft is already
   const confirmation = await nameDraft();
   screen = box("");
   await submit()(paneId, "chat message", "chat message", Date.now(), false, () => {}, "named draft", confirmation);
-  expect(writes()).toEqual([{ method: "agent.prompt", params: { target: paneId, text: "chat message" } }]);
+  expect(writes()).toEqual([repaint(), { method: "agent.prompt", params: { target: paneId, text: "chat message" } }]);
+});
+
+it("sends when Claude's redraw shows the box's text was older text the terminal kept", async () => {
+  screen = box("务器");
+  redrawn = "";
+  await submit()(paneId, "chat message", "chat message", Date.now());
+  expect(writes()).toEqual([repaint(), { method: "agent.prompt", params: { target: paneId, text: "chat message" } }]);
 });
