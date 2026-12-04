@@ -1,9 +1,9 @@
 import { NO_AGENT_MESSAGE } from "../../shared/submit-outcome.ts";
 import type { SessionLink, SessionLinkCreated } from "../../shared/session-links.ts";
 import { resolveHerdrKeys } from "../../shared/herdr-keys.ts";
-import type { AgentIntegration, AgentStatus, CommandForm, CommandOutcome, ConversationTurn, DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, Machine, MachineEvent, OmoActivity, OmoTask, PairedDevice, PairingCode, PaneBackgroundAgentDetail, PaneDirection, PaneFindMatch, PaneFindRequest, PaneMoved, PanePlan, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PendingMessage, PlanStep, PluginActionResult, PluginActions, PluginActionsResponse, PortalStatus, RelayStatus, SecuritySummary, ServerMessage, SessionSnapshot, SlashCommand, TabMoved, TabMovedToWorkspace, UsageReport, WorkspaceCreated, WorkspaceInfo, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../shared/protocol.ts";
+import type { AgentIntegration, AgentStatus, CommandForm, CommandOutcome, ConversationTurn, DevicePairedEvent, DevicePairedSeenEvent, DevicesRevokedAll, HealthAuth, IntegrationsResponse, Machine, MachineEvent, OmoActivity, OmoTask, PairedDevice, PairingCode, PaneBackgroundAgentDetail, PaneDirection, PaneFindMatch, PaneFindRequest, PaneMoved, PanePlan, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PendingMessage, PlanStep, PluginActionResult, PluginActions, PluginActionsResponse, PortalStatus, RelayStatus, SecuritySummary, ServerMessage, SessionSnapshot, SideQuestionAnswer, SlashCommand, TabMoved, TabMovedToWorkspace, UsageReport, WorkspaceCreated, WorkspaceInfo, WorktreeEntry, WorktreeInventory, WorktreeListing, WorktreeOpened, WorktreeRemoved } from "../../shared/protocol.ts";
 import type { PushSubscriptionStatus, RepoBranchComparison, RepoDiffFile, RepoDiffFileList, RepoDiffFilePatch, RepoDiffRefs, RepoDiffRepository, RepoDiffScope, SessionHistoryAgent, SessionHistoryResponse, SessionResumeResponse } from "../../shared/protocol.ts";
-import { nextTabLabels, normalizeThemeChange, sharedPreferencesBody, type SharedPreferences } from "../../shared/preferences.ts";
+import { nextTabLabels, normalizeThemeChange, preferencesConflict, preferencesPutBody, type SharedPreferences } from "../../shared/preferences.ts";
 import type { PullRequestCheckLog, PullRequestView } from "../../shared/pull-request.ts";
 import type { SystemReport } from "../../shared/system.ts";
 import { VOICE_DEFAULTS, type VoiceStatus } from "../../shared/voice.ts";
@@ -21,7 +21,7 @@ import { closeLayoutPane, moveLayoutPane, resizeLayout, setLayoutSplitRatio, spl
 import { thisDeviceLabel } from "../../src/lib/phone.ts";
 import { rollupStatus } from "../../src/lib/status.ts";
 import { movedTabOrder } from "../../src/lib/tabOrder.ts";
-import { agentSkillRows, CHATS, DEMO_AGENT_CATALOG, DEMO_PUSH, PROMPT, resumedSession, SESSION_HISTORY_AGENTS, sessionHistoryRows, SPECS, type DemoSpec } from "./fixtures.ts";
+import { agentSkillRows, CHATS, DEMO_AGENT_CATALOG, DEMO_PUSH, PROMPT, resumedSession, SESSION_HISTORY_AGENTS, sessionHistoryRows, SIDE_QUESTION_ANSWER, SPECS, type DemoSpec } from "./fixtures.ts";
 import { DemoHistory } from "./history.ts";
 import { memoryRoute } from "./memory.ts";
 import { screenAgent, screenCommand, screenFrame } from "./agentScreens.ts";
@@ -327,8 +327,11 @@ function emitSse(event: MachineEvent): void {
 let preferences: SharedPreferences = { revision: 0, settings: {}, muted_panes: [] };
 
 function changePreferences(raw: unknown): Response {
-  const change = sharedPreferencesBody(raw);
-  if (change === null) return error("invalid_body", "Send { settings: object, pins?: string[], muted_panes?: string[], tab_labels?: { [pane|terminal]: string }, tab_labels_removed?: string[] }", 400);
+  const change = preferencesPutBody(raw);
+  if (change === null) return error("invalid_body", "Send { settings: object, pins?: string[], muted_panes?: string[], tab_labels?: { [pane|terminal]: string }, tab_labels_removed?: string[], expected_revision?: non-negative safe integer }", 400);
+  if (change.expected_revision !== undefined && change.expected_revision !== preferences.revision) {
+    return json(preferencesConflict(preferences), 409, { "cache-control": "no-store" });
+  }
   const { settings } = normalizeThemeChange(preferences.settings, change);
   const pins = change.pins ?? preferences.pins;
   const merged = { ...preferences.settings, ...settings };
@@ -494,6 +497,55 @@ function structureChanged(): void {
   for (const socket of sockets) socket.push({ type: "session-changed" });
 }
 
+/**
+ * A pane brought beside another tab's pane, as herdr moves it there: it takes half of the target as a split
+ * does and leaves its tab as a close takes it, so a tab it leaves empty closes, and its workspace with it.
+ * The demo keeps its ID, and herdr's focus on it goes with it. With no room beside the target, nothing moves.
+ */
+function moveDemoPaneInto(pane: Pane, target: Pane, split: "right" | "down"): boolean {
+  const snap = snapshot();
+  const from = snap.layouts.find((layout) => layout.tab_id === pane.tab_id);
+  const into = snap.layouts.find((layout) => layout.tab_id === target.tab_id);
+  const cell = into?.panes.find((candidate) => candidate.pane_id === target.pane_id);
+  if (!into || !cell || !splitLayout(into, target.pane_id, { pane_id: pane.pane_id, focused: false, rect: cell.rect }, split)) return false;
+  // a tab the pane leaves shows its other panes again: a zoom on it would hide one of them
+  if (from) { closeLayoutPane(from, pane.pane_id); from.zoomed = false; }
+  const left = { tab: pane.tab_id, workspace: pane.workspace_id };
+  Object.assign(pane, { tab_id: target.tab_id, workspace_id: target.workspace_id });
+  const agent = snap.agents.find((entry) => entry.pane_id === pane.pane_id);
+  if (agent) Object.assign(agent, { tab_id: target.tab_id, workspace_id: target.workspace_id });
+  if (!snap.panes.some((candidate) => candidate.tab_id === left.tab)) {
+    snap.tabs = snap.tabs.filter((tab) => tab.tab_id !== left.tab);
+    snap.layouts = snap.layouts.filter((layout) => layout.tab_id !== left.tab);
+    autoTabs.delete(left.tab);
+    relabelAutoTabs(left.workspace);
+  } else if (from && from.focused_pane_id === pane.pane_id) {
+    from.focused_pane_id = from.panes[0]!.pane_id;
+    for (const candidate of from.panes) candidate.focused = candidate.pane_id === from.focused_pane_id;
+  }
+  snap.workspaces = snap.workspaces.filter((workspace) => snap.tabs.some((tab) => tab.workspace_id === workspace.workspace_id));
+  if (snap.focused_pane_id === pane.pane_id) {
+    snap.focused_tab_id = target.tab_id;
+    snap.focused_workspace_id = target.workspace_id;
+    into.focused_pane_id = pane.pane_id;
+    for (const candidate of into.panes) candidate.focused = candidate.pane_id === pane.pane_id;
+    // as focusDemoPane does: the focused pane's tab is its workspace's active one
+    const workspace = snap.workspaces.find((entry) => entry.workspace_id === target.workspace_id);
+    if (workspace) workspace.active_tab_id = target.tab_id;
+  }
+  for (const tab of snap.tabs) {
+    const own = snap.panes.filter((candidate) => candidate.tab_id === tab.tab_id);
+    Object.assign(tab, { pane_count: own.length, agent_status: rollupStatus(own.map((candidate) => candidate.agent_status)), focused: tab.tab_id === snap.focused_tab_id });
+  }
+  for (const [index, workspace] of snap.workspaces.entries()) {
+    const own = snap.panes.filter((candidate) => candidate.workspace_id === workspace.workspace_id);
+    const tabs = snap.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
+    Object.assign(workspace, { number: index + 1, pane_count: own.length, tab_count: tabs.length, agent_status: rollupStatus(own.map((candidate) => candidate.agent_status)), focused: workspace.workspace_id === snap.focused_workspace_id });
+    if (!tabs.some((tab) => tab.tab_id === workspace.active_tab_id)) workspace.active_tab_id = tabs[0]!.tab_id;
+  }
+  return true;
+}
+
 /** A click in herdr focuses the pane, its tab and its workspace while preserving other tabs' own focus. */
 function focusDemoPane(pane: Pane): void {
   const snap = snapshot();
@@ -544,14 +596,16 @@ const CLAUDE_HIDDEN: SlashCommand[] = [
   { name: "heapdump", description: "Write a heap snapshot", source: "builtin", visibility: "agent-hidden", forms: [{ match: "bare", interaction: "none" }] },
 ];
 /**
- * Claude builtins the recording predates: a side question answered on the screen alone, a context
- * report the transcript keeps, and the terminal's session picker (the chat opens the folder's
+ * Claude builtins the recording predates: a side question answered on the screen alone (Chat asks it beside the
+ * conversation instead, POST /api/pane/side-question), a context report the transcript keeps, a picker its screen
+ * opens (/advisor), and the terminal's session picker (the chat opens the folder's
  * earlier sessions for it, components/SessionHistory.tsx).
  */
 const CLAUDE_LATER: SlashCommand[] = [
   { name: "btw", description: "Ask a side question without adding it to the conversation", source: "builtin", forms: [{ match: "bare", interaction: "terminal" }, { match: "other", interaction: "terminal" }] },
   { name: "resume", description: "Resume a conversation by ID or name", source: "builtin", forms: [{ match: "bare", interaction: "terminal" }, { match: "other", interaction: "terminal" }] },
   { name: "context", description: "Show how the context window is used", source: "builtin", forms: [{ match: "bare", interaction: "none" }] },
+  { name: "advisor", description: "Choose the advisor model", source: "builtin", forms: [{ match: "bare", interaction: "terminal" }, { match: "other", interaction: "none" }] },
 ];
 
 /**
@@ -786,7 +840,24 @@ function answerPrompt(paneId: string, optionIndex: number | undefined): void {
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+const noStore = (body: unknown, status = 200) => json(body, status, { "cache-control": "no-store" });
+const noContent = () => new Response(null, { status: 204 });
 const error = (code: string, message: string, status: number) => json({ error: { code, message } }, status);
+const readOnly = () => error("read_only", "this device can only watch", 403);
+const holdClosedPane = (paneId: string): void => {
+  forgetHeldReceipts(paneId);
+  for (const socket of sockets) socket.holdPending(paneId, "pane_not_found", "This demo pane closed. Copy the message before discarding it.");
+  replying.delete(paneId);
+};
+const demoRepoContext = (paneId: string, query: URLSearchParams) => {
+  const root = snapshot().panes.find((pane) => pane.pane_id === paneId)?.cwd ?? query.get("directory") ?? "/home/demo/checkout-api";
+  const branch = [...repositories.values()].flatMap((repo) => repo.checkouts).find((checkout) => checkout.path === root)?.branch ?? "main";
+  return { root, branch };
+};
+const AGENT_TRANSCRIPT_SOURCES: Record<string, string> = {
+  claude: "claude-transcript", codex: "codex-transcript", gjc: "gjc-transcript", omo: "omo-transcript",
+  pi: "pi-transcript", cmd: "cmd-transcript", devin: "devin-transcript", hermes: "hermes-transcript",
+};
 
 async function bodyOf(init: RequestInit | undefined, input: RequestInfo | URL): Promise<Record<string, unknown>> {
   try {
@@ -995,6 +1066,7 @@ function usageReport(): UsageReport {
 /** No real credential is involved anywhere. */
 const DEVICE_STATE = new URLSearchParams(location.search).get("demo_devices");
 const ACCOUNT_MEMBER = new URLSearchParams(location.search).get("demo_account") === "member";
+let demoApprovalRequired = false;
 const CONNECTION_DROPS = new URLSearchParams(location.search).get("demo_connection") === "drops";
 let connectionLost = false;
 if (new URLSearchParams(location.search).get("demo_connection") === "switch") Object.assign(globalThis, {
@@ -1113,10 +1185,54 @@ function demoPortal(): PortalStatus {
   return NO_PORTAL;
 }
 
+const demoOk = () => json({ ok: true });
+const sameRoutes = (paths: string[], reply: (paneId: string) => Response): Record<string, (paneId: string) => Response> =>
+  Object.fromEntries(paths.map((path) => [path, reply]));
+
+const STATIC_ROUTES: Record<string, (paneId: string) => Response> = {
+  "/api/runtime/move": () => noStore({ available: false, reason: "not_herdr", status: { state: "idle" } }),
+  "/api/session": () => json({ snapshot: readSnapshot(local) }),
+  "/api/agents": () => json(agentsFixture),
+  "/api/agent-catalog": () => noStore(DEMO_AGENT_CATALOG),
+  ...sameRoutes(["/api/agent-catalog/install", "/api/agent-catalog/sign-in"], () => error("demo", "The demo installs nothing. Install agents on your own PC.", 409)),
+  "/api/integrations": () => json({ integrations: integrationsFixture } satisfies IntegrationsResponse),
+  "/api/updates": () => noStore({ managed: false, auto_update: false, phase: "idle", current_revision: null, latest_revision: null, current_version: __APP_VERSION__, latest_version: null, available: false, checked_at: null, blocked_reason: null, error: null }),
+  "/api/updates/notes": () => noStore({ revision: null, releases: [], omitted: 0 }),
+  "/api/updates/installed": () => noStore({ revision: null, version: null, previous_version: null, installed_at: null, releases: [], omitted: 0 }),
+  // Connection breadcrumbs stay inside the fictional demo; never send them to a real endpoint.
+  ...sameRoutes(["/api/connection-diagnostics", "/api/access/tailscale/open"], noContent),
+  "/api/telemetry": () => noStore({ error: { code: "not_found", message: "This server sends no telemetry" } }, 404),
+  "/api/herdr/update": () => noStore({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }),
+  "/api/portal": () => noStore(demoPortal()),
+  "/api/relay": () => noStore(demoRelayStatus()),
+  // the demo is this PC's own window, with no account join waiting or Tailscale device kept out, nor one asking to get back in (server/tailnet-nodes.ts)
+  "/api/relay/joins": () => noStore({ joins: [] }),
+  "/api/devices/tailnet-nodes": () => noStore({ pending: null, nodes: [] }),
+  ...sameRoutes(["/api/portal/start", "/api/portal/stop", "/api/portal/invite"], () => error("portal_unsupported", "The demo opens no public address.", 409)),
+  "/api/herdr-ui": () => noStore({ copy_on_select: true, keys: resolveHerdrKeys(undefined) }),
+  // the own window's Tailscale controls: the demo serves at once, and has the app "opened" (its /api/access then says what it says)
+  "/api/access/tailscale/serve": () => json({ port: 7317, platform: "darwin", relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: "https://workstation.example.ts.net", serve_command: null, serve_url: null } }),
+  "/api/system": () => noStore(systemReport()),
+  ...sameRoutes(["/api/cliproxy/login", "/api/cliproxy/callback"], () => error("demo", "Sign in from an installed server, not the public demo.", 409)),
+  "/api/machines/settings": () => json({ auto_update_bridges: true }),
+  "/api/pane/prompt": (paneId) => json({ prompt: keyOfPane.get(paneId) === "web" && promptOpen ? { ...PROMPT, id: promptId } : null, outcomes: outcomesByPane.get(paneId) ?? [] }),
+  "/api/pane/commands": (paneId) => json({ commands: paneCommandRows(paneId) }),
+  "/api/pane/artifacts": () => json({ artifacts: [] }),
+  "/api/pane/btw": () => json({ topics: [], more: false }),
+  "/api/pane/omo-tasks": (paneId) => json({ tasks: keyOfPane.get(paneId) === "flaky" ? BACKGROUND_TASKS : [], runs: [], server_time: new Date().toISOString() } satisfies OmoActivity),
+  ...sameRoutes(["/api/pane/input", "/api/pane/keys"], demoOk),
+  "/api/plugins/actions": () => json({ plugins: PLUGINS } satisfies PluginActionsResponse),
+  "/api/voice": () => noStore({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus),
+  "/api/voice/config": () => error("demo", "the demo saves no OpenAI key", 409),
+  "/api/voice/transcribe": () => error("voice_not_configured", "transcription is unavailable in the demo", 409),
+};
+
 async function route(url: URL, method: string, init: RequestInit | undefined, input: RequestInfo | URL): Promise<Response> {
   const path = url.pathname;
   const query = url.searchParams;
   const paneId = query.get("pane_id") ?? "";
+
+  if (Object.hasOwn(STATIC_ROUTES, path)) return STATIC_ROUTES[path]!(paneId);
 
   if (path === "/api/health") {
     const variant = demoSecurity();
@@ -1126,20 +1242,19 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (query.get("scope") === "bridge") {
       if (variant === "loading") return await new Promise<Response>(() => undefined);
       if (variant === "error") return error("server_unavailable", "The demo server is not answering.", 503);
-      return json({ ok: true, auth, bridge_protocol: 1, relay: demoRelayStatus(), ...facts, ...DEMO_RUNTIME_FACTS }, 200, { "cache-control": "no-store" });
+      return noStore({ ok: true, auth, bridge_protocol: 1, relay: demoRelayStatus(), ...facts, ...DEMO_RUNTIME_FACTS });
     }
     // the LAN warning is drawn only where a real server would send it: an other-address bind, no token, nothing paired
     const lan = variant === "unknown" ? { lan_exposure: { host: "0.0.0.0" } } : {};
-    return json({ ok: true, herdr: { version: "0.9.0", protocol: 22, terminal_attach: true }, auth, relay: demoRelayStatus(), ...lan, ...facts, ...DEMO_RUNTIME_FACTS, web_ui: { boot_id: orderOf(local.id).epoch, revision: null } }, 200, { "cache-control": "no-store" });
+    return noStore({ ok: true, herdr: { version: "0.9.0", protocol: 22, terminal_attach: true }, auth, relay: demoRelayStatus(), ...lan, ...facts, ...DEMO_RUNTIME_FACTS, web_ui: { boot_id: orderOf(local.id).epoch, revision: null } });
   }
-  if (path === "/api/runtime/move") return json({ available: false, reason: "not_herdr", status: { state: "idle" } }, 200, { "cache-control": "no-store" });
   if (path === "/api/devices/pair/start") {
-    if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+    if (demoAuth.role === "watch") return readOnly();
     if (DEVICE_STATE !== null) {
       if (PAIRING_HELD) heldPairings.push(demoDevicePairs);
       else setTimeout(demoDevicePairs, DEVICE_PAIRS_AFTER_MS);
     }
-    return json(startDemoPairing(), 200, { "cache-control": "no-store" });
+    return noStore(startDemoPairing());
   }
   if (path === "/api/session-links") {
     if (method === "POST") {
@@ -1158,34 +1273,43 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
   }
   if (path === "/api/devices/joins/seen") {
     if (method !== "POST") return error("method_not_allowed", "use POST", 400);
-    if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+    if (demoAuth.role === "watch") return readOnly();
     let body: { event_id?: unknown };
     try { body = JSON.parse(String(init?.body ?? "{}")) as { event_id?: unknown }; } catch { return error("invalid_json", "The body is not JSON", 400); }
     if (typeof body.event_id !== "string") return error("invalid_body", "event_id must be a join's event id", 400);
     // seen in one window, gone from every demo window, as the PC tells its streams
     emitSse({ type: "device-paired-seen", event_id: body.event_id } satisfies DevicePairedSeenEvent);
-    return json({ seen: true }, 200, { "cache-control": "no-store" });
+    return noStore({ seen: true });
   }
-  if (path === "/api/account/status" && ACCOUNT_MEMBER) return json({ account: "demo-account", unlinked: [], removals: [], adds: [], blocked: [] }, 200, { "cache-control": "no-store" });
+  if (path === "/api/account/status" && ACCOUNT_MEMBER) return noStore({ account: "demo-account", unlinked: [], removals: [], adds: [], blocked: [] });
+  if (path === "/api/account/approval") {
+    if (!ACCOUNT_MEMBER || demoAuth.role === "watch") return error("not_found", "Unavailable on this PC", 404);
+    if (method === "POST") {
+      const body = await bodyOf(init, input);
+      if (typeof body?.required !== "boolean") return error("request_changed", "No device is waiting", 409);
+      demoApprovalRequired = body.required;
+    }
+    return noStore({ required: demoApprovalRequired, requests: [] });
+  }
   if (DEVICE_STATE !== null) {
     if (path === "/api/devices") {
       if (deviceListHeld) await deviceListHeld;
-      return json({ devices: demoDevices }, 200, { "cache-control": "no-store" });
+      return noStore({ devices: demoDevices });
     }
     if (path === "/api/devices/revoke-all") {
-      if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+      if (demoAuth.role === "watch") return readOnly();
       if (DEVICE_STATE === "error") return registryUnwritable();
       const revoked = demoDevices.length;
       demoDevices.length = 0;
-      return json({ revoked } satisfies DevicesRevokedAll, 200, { "cache-control": "no-store" });
+      return noStore({ revoked } satisfies DevicesRevokedAll);
     }
     const deviceId = /^\/api\/devices\/([0-9a-f]{16})$/.exec(path)?.[1];
     if (deviceId !== undefined) {
-      if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+      if (demoAuth.role === "watch") return readOnly();
       const index = demoDevices.findIndex((device) => device.id === deviceId);
       if (index === -1) return error("not_found", "no such device", 404);
       if (DEVICE_STATE === "error") return registryUnwritable();
-      if (method === "DELETE") { demoDevices.splice(index, 1); return new Response(null, { status: 204 }); }
+      if (method === "DELETE") { demoDevices.splice(index, 1); return noContent(); }
       const label = String((await bodyOf(init, input))["label"] ?? "").replace(/\s+/g, " ").trim().slice(0, 48) || "Device";
       demoDevices[index] = { ...demoDevices[index]!, label };
       return json(demoDevices[index]);
@@ -1200,49 +1324,30 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (orderControl.holdGets) await new Promise<void>((resolve) => orderControl.gets.push(resolve));
     return json({ machines: roster });
   }
-  if (path === "/api/session") return json({ snapshot: readSnapshot(local) });
-  if (path === "/api/agents") return json(agentsFixture);
-  if (path === "/api/agent-catalog") return json(DEMO_AGENT_CATALOG, 200, { "cache-control": "no-store" });
-  if (path === "/api/agent-catalog/install" || path === "/api/agent-catalog/sign-in") return error("demo", "The demo installs nothing. Install agents on your own PC.", 409);
-  if (path === "/api/integrations") return json({ integrations: integrationsFixture } satisfies IntegrationsResponse);
-  if (path === "/api/updates") return json({ managed: false, auto_update: false, phase: "idle", current_revision: null, latest_revision: null, current_version: __APP_VERSION__, latest_version: null, available: false, checked_at: null, blocked_reason: null, error: null }, 200, { "cache-control": "no-store" });
-  if (path === "/api/updates/notes") return json({ revision: null, releases: [], omitted: 0 }, 200, { "cache-control": "no-store" });
-  if (path === "/api/updates/installed") return json({ revision: null, version: null, previous_version: null, installed_at: null, releases: [], omitted: 0 }, 200, { "cache-control": "no-store" });
-  // Connection breadcrumbs stay inside the fictional demo; never send them to a real endpoint.
-  if (path === "/api/connection-diagnostics") return new Response(null, { status: 204 });
-  if (path === "/api/seen") return method === "POST" ? new Response(null, { status: 204 }) : json({ finishes: [] }, 200, { "cache-control": "no-store" });
+  if (path === "/api/seen") return method === "POST" ? noContent() : noStore({ finishes: [] });
   if (path === "/api/preferences") {
-    if (method === "GET") return json(preferences, 200, { "cache-control": "no-store" });
+    if (method === "GET") return noStore(preferences);
     if (method !== "PUT") return error("method_not_allowed", "Use GET or PUT /api/preferences", 405);
     let raw: unknown;
     try { raw = init?.body ? JSON.parse(String(init.body)) : input instanceof Request ? await input.clone().json() : undefined; }
     catch { return error("invalid_json", "The body is not JSON", 400); }
     return changePreferences(raw);
   }
-  if (path === "/api/telemetry") return json({ error: { code: "not_found", message: "This server sends no telemetry" } }, 404, { "cache-control": "no-store" });
-  if (path === "/api/herdr/update") return json({ supported: false, phase: "idle", server_version: null, binary_version: null, stale: false, output: null, finished_at: null }, 200, { "cache-control": "no-store" });
-  if (path === "/api/portal") return json(demoPortal(), 200, { "cache-control": "no-store" });
-  if (path === "/api/relay") return json(demoRelayStatus(), 200, { "cache-control": "no-store" });
-  // the demo is this PC's own window, with no account join waiting
-  if (path === "/api/relay/joins") return json({ joins: [] }, 200, { "cache-control": "no-store" });
-  // nor any Tailscale device kept out or asking to get back in (server/tailnet-nodes.ts)
-  if (path === "/api/devices/tailnet-nodes") return json({ pending: null, nodes: [] }, 200, { "cache-control": "no-store" });
   if (path === "/api/relay/start" || path === "/api/relay/stop" || path === "/api/relay/offer" || path === "/api/relay/reset-identity"
     || path === "/api/relay/link" || path === "/api/relay/link/close" || path === "/api/relay/pairing" || path === "/api/relay/code" || path === "/api/relay/code/cancel" || path === "/api/relay/direct" || path === "/api/relay/join") {
     if (method !== "POST") return error("method_not_allowed", "Use GET for status and POST for relay actions.", 405);
-    if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+    if (demoAuth.role === "watch") return readOnly();
     if (path === "/api/relay/offer") return demoRelayOffer();
     if (path === "/api/relay/link") {
       if (!demoRelayOnline) return error("relay_off", "Start the relay before pairing.", 409);
-      return json({ url: encodeOffer({ v: 1, server_id: demoRelayServerId(), server_public_key: DEMO_RELAY_PUBLIC_KEY, relay: DEMO_RELAY }, DEMO_RELAY_APP) }, 200, { "cache-control": "no-store" });
+      return noStore({ url: encodeOffer({ v: 1, server_id: demoRelayServerId(), server_public_key: DEMO_RELAY_PUBLIC_KEY, relay: DEMO_RELAY }, DEMO_RELAY_APP) });
     }
     if (path === "/api/relay/code") {
       if (!demoRelayOnline) return error("relay_off", "Start the relay before pairing.", 409);
       const pairing = startDemoPairing();
-      return json({ code: "7K3QD-M2XHA", expires_at: pairing.expires_at, server_id: demoRelayServerId() }, 200, { "cache-control": "no-store" });
+      return noStore({ code: "7K3QD-M2XHA", expires_at: pairing.expires_at, server_id: demoRelayServerId() });
     }
-    if (path === "/api/relay/code/cancel") return json({ ok: true }, 200, { "cache-control": "no-store" });
-    if (path === "/api/relay/link/close") return json({ ok: true }, 200, { "cache-control": "no-store" });
+    if (path === "/api/relay/code/cancel" || path === "/api/relay/link/close") return noStore({ ok: true });
     if (path === "/api/relay/join") return error("relay_pairing_gone", "That device is no longer waiting: it left, was decided, or its time ran out.", 404);
     if (path === "/api/relay/pairing") return error("relay_pairing_gone", "That phone is no longer waiting: it left, was decided, or its time ran out.", 404);
     if (path === "/api/relay/direct") {
@@ -1250,7 +1355,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
       if (body instanceof Response) return body;
       if (typeof body.on !== "boolean") return error("invalid_relay_direct", "Send { on: true } or { on: false }.", 400);
       demoRelayDirect = body.on;
-      return json(demoRelayStatus(), 200, { "cache-control": "no-store" });
+      return noStore(demoRelayStatus());
     }
     if (path === "/api/relay/start" && new URLSearchParams(location.search).get("demo_relay_hold") === "1") {
       await new Promise<void>((done) => { (globalThis as { releaseDemoRelayStart?: () => void }).releaseDemoRelayStart = done; });
@@ -1258,36 +1363,30 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (path === "/api/relay/start") { if (new URLSearchParams(location.search).get("demo_relay_fail") === "1") demoRelayStartError = "Could not reach relay.ovis.sh."; else demoRelayOnline = true; }
     else if (path === "/api/relay/stop") demoRelayOnline = false;
     else demoRelayIdentities += 1;
-    return json(demoRelayStatus(), 200, { "cache-control": "no-store" });
+    return noStore(demoRelayStatus());
   }
-  if (path === "/api/portal/start" || path === "/api/portal/stop" || path === "/api/portal/invite") return error("portal_unsupported", "The demo opens no public address.", 409);
-  if (path === "/api/herdr-ui") return json({ copy_on_select: true, keys: resolveHerdrKeys(undefined) }, 200, { "cache-control": "no-store" });
-  // the own window's Tailscale controls: the demo serves at once, and has the app "opened" (its /api/access then says what it says)
-  if (path === "/api/access/tailscale/serve") return json({ port: 7317, platform: "darwin", relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: "https://workstation.example.ts.net", serve_command: null, serve_url: null } });
-  if (path === "/api/access/tailscale/open") return new Response(null, { status: 204 });
   if (path === "/api/access") {
     const tailscale = new URLSearchParams(location.search).get("demo_tailscale");
     if (tailscale === "missing") return json({ port: 7317, relay: demoRelayStatus(), tailscale: { state: "missing", dns_name: null, serving_url: null, serve_command: null, serve_url: null } });
     if (tailscale === "command") return json({ port: 7317, relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: null, serve_command: "tailscale serve --bg --https=443 http://127.0.0.1:7317", serve_url: "https://workstation.example.ts.net" } });
     return json({ port: 7317, relay: demoRelayStatus(), tailscale: { state: "running", dns_name: "workstation.example.ts.net", serving_url: "https://workstation.example.ts.net", serve_command: null, serve_url: null } });
   }
-  if (path === "/api/system") return json(systemReport(), 200, { "cache-control": "no-store" });
   if (path === "/api/usage") {
     const report = usageReport();
     const removed = report.providers.filter((account) => removedUsageAccounts.has(account.key));
-    return json({ ...report, providers: report.providers.filter((account) => !removedUsageAccounts.has(account.key)), ...(removed.length > 0 ? { removed } : {}) }, 200, { "cache-control": "no-store" });
+    return noStore({ ...report, providers: report.providers.filter((account) => !removedUsageAccounts.has(account.key)), ...(removed.length > 0 ? { removed } : {}) });
   }
   if (path === "/api/usage/accounts") {
     if (method !== "DELETE" && method !== "POST") return error("method_not_allowed", "Use DELETE or POST /api/usage/accounts", 405);
-    if (demoAuth.role === "watch") return error("read_only", "this device can only watch", 403);
+    if (demoAuth.role === "watch") return readOnly();
     let body: unknown;
     try { body = JSON.parse(String(init?.body ?? "{}")); } catch { return error("invalid_json", "The body is not JSON", 400); }
     if (typeof body !== "object" || body === null || !("account" in body) || typeof body.account !== "string" || body.account === "") return error("invalid_account", "Name one listed account", 400);
     const key = body.account;
-    if (method === "POST") { removedUsageAccounts.delete(key); return new Response(null, { status: 204 }); }
+    if (method === "POST") { removedUsageAccounts.delete(key); return noContent(); }
     if (!usageReport().providers.some((account) => account.key === key)) return error("account_not_found", "This PC no longer lists that account", 404);
     removedUsageAccounts.add(key);
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path === "/api/usage/statusline") {
     if (method === "POST") {
@@ -1296,7 +1395,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
       if (typeof raw !== "object" || raw === null || typeof (raw as { enabled?: unknown }).enabled !== "boolean") return error("invalid_body", "Send { \"enabled\": true } or { \"enabled\": false }", 400);
       demoStatusline = (raw as { enabled: boolean }).enabled;
     }
-    return json({ installed: demoStatusline, supported: true }, 200, { "cache-control": "no-store" });
+    return noStore({ installed: demoStatusline, supported: true });
   }
   if (SIGN_IN_DEMO && path === "/api/usage/login/prompt") {
     const login = signInDemo.panes.get(url.searchParams.get("login") ?? "");
@@ -1304,10 +1403,10 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     login.reads += 1;
     const ended = login.provider === "claude" ? login.code : login.reads > 3;
     if (ended) { signInDemo.signedIn.add(login.provider); removedUsageAccounts.delete(login.account); }
-    if (ended) return json({ provider: login.provider, url: null, user_code: null, wants_code: false, ended: true, succeeded: true, account: login.provider === "claude" ? "me@example.test" : "codex@example.test" }, 200, { "cache-control": "no-store" });
-    return json(login.provider === "claude"
+    if (ended) return noStore({ provider: login.provider, url: null, user_code: null, wants_code: false, ended: true, succeeded: true, account: login.provider === "claude" ? "me@example.test" : "codex@example.test" });
+    return noStore(login.provider === "claude"
       ? { provider: "claude", url: CLAUDE_SIGN_IN_URL, user_code: null, wants_code: true, ended: false }
-      : { provider: "codex", url: "https://auth.openai.com/codex/device", user_code: "PDLB-SLDUA", wants_code: false, ended: false }, 200, { "cache-control": "no-store" });
+      : { provider: "codex", url: "https://auth.openai.com/codex/device", user_code: "PDLB-SLDUA", wants_code: false, ended: false });
   }
   if (SIGN_IN_DEMO && path === "/api/usage/login/code" && method === "POST") {
     const body = JSON.parse(String(init?.body ?? "{}")) as { login?: string; code?: string };
@@ -1315,12 +1414,12 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (login === undefined) return error("login_not_found", "This sign-in has ended. Start it again.", 404);
     if (!/^[A-Za-z0-9._~#-]{1,2048}$/.test((body.code ?? "").trim())) return error("invalid_code", "Paste the code the sign-in page showed, as it is", 400);
     login.code = true;
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (SIGN_IN_DEMO && path === "/api/usage/login/cancel" && method === "POST") {
     const body = JSON.parse(String(init?.body ?? "{}")) as { login?: string };
     signInDemo.panes.delete(body.login ?? "");
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path === "/api/usage/login") {
     if (SIGN_IN_DEMO && method === "POST") {
@@ -1355,11 +1454,11 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (method === "GET") return json({ configured: false, url: "http://localhost:8317", ok: false, problem: null });
     return error("demo", "Connect CLIProxyAPI from an installed server, not the public demo.", 409);
   }
-  if (path === "/api/cliproxy/login" || path === "/api/cliproxy/callback") return error("demo", "Sign in from an installed server, not the public demo.", 409);
   if (path === "/api/push" || path.startsWith("/api/push/")) return pushRoute(path, method, init);
   if (path === "/api/alerts/webhook" || path === "/api/alerts/webhook/test") return alertWebhookRoute(path, method, init);
   if (path === "/api/memory" || path.startsWith("/api/memory/")) return memoryRoute(path, method, init);
-  if (path === "/api/machines/settings") return json({ auto_update_bridges: true });
+  // the demo's PC runs no browser of its own for its agents (server/browser-host/routes.ts)
+  if (path === "/api/browser" || path.startsWith("/api/browser/")) return error("no_server_browser", "This PC runs no browser of its own", 404);
   if (path.startsWith("/api/machines/")) return error("demo", "remote PCs need a real machine", 404);
 
   if (path === "/api/sessions/history") {
@@ -1485,7 +1584,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     const chat = key ? chats.get(key) : undefined;
     const agent = agentOf(paneId);
     if (!chat) return json({ source: "scrollback", turns: [] });
-    const source = agent === "claude" ? "claude-transcript" : agent === "codex" ? "codex-transcript" : agent === "gjc" ? "gjc-transcript" : agent === "omo" ? "omo-transcript" : agent === "pi" ? "pi-transcript" : agent === "cmd" ? "cmd-transcript" : agent === "devin" ? "devin-transcript" : agent === "hermes" ? "hermes-transcript" : "omp-transcript";
+    const source = Object.hasOwn(AGENT_TRANSCRIPT_SOURCES, agent) ? AGENT_TRANSCRIPT_SOURCES[agent]! : "omp-transcript";
     return json({ source, turns: chat.turns, metadata: chat.metadata, cursor: null });
   }
   if (path === "/api/pane/plan") {
@@ -1504,17 +1603,15 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
       const chat = key ? chats.get(key) : undefined;
       summaries[id] = chat ? summaryOf(chat.turns) : null;
     }
-    return json({ server_time: new Date().toISOString(), summaries } satisfies PaneSummaries, 200, { "cache-control": "no-store" });
+    return noStore({ server_time: new Date().toISOString(), summaries } satisfies PaneSummaries);
   }
-  if (path === "/api/pane/prompt") return json({ prompt: keyOfPane.get(paneId) === "web" && promptOpen ? { ...PROMPT, id: promptId } : null, outcomes: outcomesByPane.get(paneId) ?? [] });
   if (path === "/api/pane/prompt/answer") {
     const body = await bodyOf(init, input);
     const target = String(body["pane_id"] ?? "");
     if (keyOfPane.get(target) !== "web" || !promptOpen || body["prompt_id"] !== promptId) return error("prompt_changed", "the screen no longer shows that prompt", 409);
     answerPrompt(target, typeof body["option_index"] === "number" ? body["option_index"] : undefined);
-    return json({ ok: true });
+    return demoOk();
   }
-  if (path === "/api/pane/commands") return json({ commands: paneCommandRows(paneId) });
   if (path === "/api/agent/commands") {
     if (method !== "GET") return error("method_not_allowed", "use GET", 400);
     const agent = query.get("agent") ?? "";
@@ -1568,9 +1665,10 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (request.jump !== false && result.match) redrawHistory(target);
     return json(result);
   }
-  if (path === "/api/pane/artifacts") return json({ artifacts: [] });
-  if (path === "/api/pane/btw") return json({ topics: [], more: false });
-  if (path === "/api/pane/omo-tasks") return json({ tasks: keyOfPane.get(paneId) === "flaky" ? BACKGROUND_TASKS : [], runs: [], server_time: new Date().toISOString() } satisfies OmoActivity);
+  if (path === "/api/pane/side-question") return json({ answer: SIDE_QUESTION_ANSWER, via: "fork", thread: "demo" } satisfies SideQuestionAnswer);
+  if (path === "/api/pane/side-question/close") return json({ ok: true });
+  // the demo's agents are recordings, with no session to take a model change: each pill stays display-only, as for a pane without a data path
+  if (path === "/api/pane/model") return error("no_model_control", "This pane's agent takes no model change from here", 404);
   if (path === "/api/pane/background-agent") {
     if (method !== "GET") return error("method_not_allowed", "use GET", 400);
     if (!paneId) return error("missing_pane_id", "pane_id query parameter is required", 400);
@@ -1599,8 +1697,6 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     const documents = DEMO_FILES.filter((file) => file.endsWith(".md")).map((file, index) => ({ path: file, size: 512, modified: new Date(Date.now() - (index + 1) * 3_600_000).toISOString() }));
     return json({ root: pane.foreground_cwd ?? pane.cwd ?? "", documents, truncated: false });
   }
-  if (path === "/api/pane/input" || path === "/api/pane/keys") return json({ ok: true });
-  if (path === "/api/plugins/actions") return json({ plugins: PLUGINS } satisfies PluginActionsResponse);
   if (path === "/api/plugin/action") {
     if (method === "GET") return error("plugin_log_not_found", "plugin log not found", 404);
     const body = await bodyOf(init, input);
@@ -1650,8 +1746,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     const snap = snapshot();
     const closedLayout = snap.layouts.find((layout) => layout.tab_id === pane.tab_id);
     if (closedLayout) closeLayoutPane(closedLayout, pane.pane_id);
-    { forgetHeldReceipts(pane.pane_id); for (const socket of sockets) socket.holdPending(pane.pane_id, "pane_not_found", "This demo pane closed. Copy the message before discarding it."); }
-    replying.delete(pane.pane_id);
+    holdClosedPane(pane.pane_id);
     snap.panes = snap.panes.filter((candidate) => candidate.pane_id !== pane.pane_id);
     const survivingPanes = snap.panes.filter((candidate) => candidate.workspace_id === pane.workspace_id);
     snap.tabs = snap.tabs.filter((tab) => tab.workspace_id !== pane.workspace_id || survivingPanes.some((candidate) => candidate.tab_id === tab.tab_id));
@@ -1779,14 +1874,15 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
       if (side !== "left" && side !== "right" && side !== "up" && side !== "down") return error("invalid_side", "side must be left, right, up or down", 400);
       const other = paneOf(target);
       if (!other) return error("pane_not_found", "pane not found", 404);
-      const reason = other.pane_id === pane.pane_id ? "same_pane" : other.tab_id !== pane.tab_id ? "cross_tab" : null;
-      if (reason) return json({ ok: true, changed: false, reason } satisfies PaneMoved);
+      if (other.pane_id === pane.pane_id) return json({ ok: true, changed: false, reason: "same_pane" } satisfies PaneMoved);
       const split = side === "left" || side === "right" ? "right" : "down";
-      if (!moveLayoutPane(layout, pane.pane_id, target, split)) return error("split_failed", "The demo pane is too small to split.", 400);
+      const into = snap.layouts.find((candidate) => candidate.tab_id === other.tab_id);
+      if (!into) return error("pane_not_found", "pane not found", 404);
+      if (!(other.tab_id === pane.tab_id ? moveLayoutPane(layout, pane.pane_id, target, split) : moveDemoPaneInto(pane, other, split))) return error("split_failed", "The demo pane is too small to split.", 400);
       // herdr puts a moved pane right of or below its target: a swap puts it before
-      if (side === "left" || side === "up") swapLayoutPanes(layout, pane.pane_id, target);
+      if (side === "left" || side === "up") swapLayoutPanes(into, pane.pane_id, target);
       // a zoomed tab shows every pane again, as herdr-core's move makes it, so the moved one is in view
-      layout.zoomed = false;
+      into.zoomed = false;
       structureChanged();
       return json({ ok: true, changed: true, reason: null } satisfies PaneMoved);
     }
@@ -1907,10 +2003,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     const snap = snapshot();
     const tab = snap.tabs.find((t) => t.tab_id === body["tab_id"]);
     if (!tab) return error("tab_not_found", "no such tab", 404);
-    for (const removed of snap.panes.filter((p) => p.tab_id === tab.tab_id)) {
-      { forgetHeldReceipts(removed.pane_id); for (const socket of sockets) socket.holdPending(removed.pane_id, "pane_not_found", "This demo pane closed. Copy the message before discarding it."); }
-      replying.delete(removed.pane_id);
-    }
+    for (const removed of snap.panes.filter((p) => p.tab_id === tab.tab_id)) holdClosedPane(removed.pane_id);
     snap.panes = snap.panes.filter((p) => p.tab_id !== tab.tab_id);
     snap.tabs = snap.tabs.filter((t) => t.tab_id !== tab.tab_id);
     autoTabs.delete(tab.tab_id);
@@ -2013,12 +2106,8 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     if (typeof body["first_message"] !== "string") return json(made);
     return json({ ...made, first_message: agent !== null ? { id: queueFirstMessage(pane.pane_id, body["first_message"], body["first_message_connection"]).id } : null });
   }
-  if (path === "/api/voice") return json({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus, 200, { "cache-control": "no-store" });
-  if (path === "/api/voice/config") return error("demo", "the demo saves no OpenAI key", 409);
-  if (path === "/api/voice/transcribe") return error("voice_not_configured", "transcription is unavailable in the demo", 409);
   if (path === "/api/workspace/diff/files" || path === "/api/workspace/diff/file" || path === "/api/workspace/diff/refs") {
-    const root = snapshot().panes.find((pane) => pane.pane_id === paneId)?.cwd ?? query.get("directory") ?? "/home/demo/checkout-api";
-    const branch = [...repositories.values()].flatMap((repo) => repo.checkouts).find((checkout) => checkout.path === root)?.branch ?? "main";
+    const { root, branch } = demoRepoContext(paneId, query);
     const repository: RepoDiffRepository = { root, branch, head: DEMO_HEAD, detached: false, unborn: false };
     if (path === "/api/workspace/diff/refs") return json({ repository, refs: DEMO_REFS, truncated: false, limits: { max_refs: 200, max_list_bytes: DEMO_DIFF_LIMITS.max_list_bytes } } satisfies RepoDiffRefs);
     const scope = query.get("scope") || "workspace";
@@ -2053,12 +2142,11 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     return json({ ...shared, file: entry.file, patch: entry.patch, unavailable: entry.patch === null ? "binary" : null, truncated: false, limits: { max_patch_bytes: DEMO_DIFF_LIMITS.max_patch_bytes, context_lines: DEMO_DIFF_LIMITS.context_lines } } satisfies RepoDiffFilePatch);
   }
   if (path === "/api/workspace/pr" || path === "/api/workspace/pr/log" || path === "/api/workspace/pr/merge") {
-    const root = snapshot().panes.find((pane) => pane.pane_id === paneId)?.cwd ?? query.get("directory") ?? "/home/demo/checkout-api";
-    const branch = [...repositories.values()].flatMap((repo) => repo.checkouts).find((checkout) => checkout.path === root)?.branch ?? "main";
+    const { branch } = demoRepoContext(paneId, query);
     if (branch === "main") return error("no_pull_request", "This branch has no pull request", 404);
     if (path === "/api/workspace/pr/merge") return error("merge_refused", "The demo merges nothing.", 409);
     if (path === "/api/workspace/pr/log") return json({ job_id: query.get("job_id") ?? "", text: DEMO_PR_LOG, truncated: true } satisfies PullRequestCheckLog);
-    return json({ ...DEMO_PR, head_ref: branch } satisfies PullRequestView, 200, { "cache-control": "no-store" });
+    return noStore({ ...DEMO_PR, head_ref: branch } satisfies PullRequestView);
   }
   if (path.startsWith("/api/fs/")) return error("not_found", "the demo has no files to open", 404);
   return error("demo", `${method} ${path} is not part of the demo`, 404);
@@ -2090,11 +2178,11 @@ async function pushRoute(path: string, method: string, init: RequestInit | undef
     const known = pushRegistry.get(subscription.endpoint);
     pushRegistry.set(subscription.endpoint, { keys: subscription.keys, status: known && sameKeys(known.keys, subscription.keys) ? known.status
       : fixture && sameKeys(fixture.subscription.keys, subscription.keys) ? fixture.status : { registered: true, last_success_at: null, last_failure_at: null, last_failure: null } });
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path === "/api/push/subscribe" && method === "DELETE") {
     if (typeof body.endpoint === "string") pushRegistry.delete(body.endpoint);
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path === "/api/push/test" && method === "POST") {
     if (typeof body.endpoint !== "string") return error("missing_endpoint", "endpoint is required", 400);
@@ -2102,23 +2190,23 @@ async function pushRoute(path: string, method: string, init: RequestInit | undef
     const known = pushRegistry.get(body.endpoint);
     if (!known) return notFound();
     known.status = { ...known.status, registered: true, last_success_at: new Date().toISOString() };
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path === "/api/push/status" && method === "POST") {
     const subscription = parseDemoSubscription(body.subscription);
     if (!subscription) return error("invalid_subscription", "subscription needs an https endpoint and p256dh/auth keys", 400);
     const known = pushRegistry.get(subscription.endpoint);
-    if (known) return sameKeys(known.keys, subscription.keys) ? json(known.status, 200, { "cache-control": "no-store" }) : notFound();
+    if (known) return sameKeys(known.keys, subscription.keys) ? noStore(known.status) : notFound();
     // the retired fixture answers like a server's tombstone: its owner, holding its keys, and nobody else
     const fixture = FIXTURE_STATUS.get(subscription.endpoint);
-    if (fixture && !fixture.status.registered && sameKeys(fixture.subscription.keys, subscription.keys)) return json(fixture.status, 200, { "cache-control": "no-store" });
+    if (fixture && !fixture.status.registered && sameKeys(fixture.subscription.keys, subscription.keys)) return noStore(fixture.status);
     return notFound();
   }
   return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
 }
 
 /** Settings → Alerts → Also send to: kept in this page only, and never posted anywhere. */
-const NO_WEBHOOK: AlertWebhookView = { configured: false, preset: null, target: null, chat_id: null, alerts: DEFAULT_ALERTS, reachable_link: false, last_success_at: null, last_failure_at: null, last_error: null };
+const NO_WEBHOOK: AlertWebhookView = { configured: false, preset: null, target: null, chat_id: null, alerts: DEFAULT_ALERTS, link: true, reachable_link: false, last_success_at: null, last_failure_at: null, last_error: null };
 let demoWebhook: AlertWebhookView = NO_WEBHOOK;
 const demoMask = (preset: string, secret: string): string => { if (preset === "telegram") return "…"; try { return `${new URL(secret).host}/…`; } catch { return "…"; } };
 
@@ -2126,11 +2214,11 @@ function alertWebhookRoute(path: string, method: string, init: RequestInit | und
   if (path === "/api/alerts/webhook/test" && method === "POST") {
     if (!demoWebhook.configured) return error("webhook_not_configured", "no destination is set", 404);
     demoWebhook = { ...demoWebhook, last_success_at: new Date().toISOString(), last_error: null };
-    return new Response(null, { status: 204 });
+    return noContent();
   }
   if (path !== "/api/alerts/webhook") return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
-  if (method === "GET") return json(demoWebhook, 200, { "cache-control": "no-store" });
-  if (method === "DELETE") { demoWebhook = NO_WEBHOOK; return new Response(null, { status: 204 }); }
+  if (method === "GET") return noStore(demoWebhook);
+  if (method === "DELETE") { demoWebhook = NO_WEBHOOK; return noContent(); }
   if (method !== "PUT") return error("method_not_allowed", `${method} is not supported on ${path}`, 400);
   const body = (typeof init?.body === "string" ? JSON.parse(init.body) : {}) as Partial<AlertWebhookSave>;
   const preset = body.preset;
@@ -2139,9 +2227,10 @@ function alertWebhookRoute(path: string, method: string, init: RequestInit | und
   const same = demoWebhook.configured && demoWebhook.preset === preset;
   if (!secret && !same) return error("invalid_webhook", preset === "telegram" ? "a bot token is required" : "a URL is required", 400);
   demoWebhook = { ...NO_WEBHOOK, configured: true, preset, target: secret ? demoMask(preset, secret) : demoWebhook.target,
-    chat_id: preset === "telegram" ? body.chat_id ?? null : null, alerts: body.alerts ?? demoWebhook.alerts,
+    chat_id: preset === "telegram" ? body.chat_id ?? (same ? demoWebhook.chat_id : null) : null, alerts: body.alerts ?? demoWebhook.alerts,
+    link: body.link ?? (same ? demoWebhook.link : true),
     reachable_link: demoWebhook.reachable_link || !/^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])\.?$/i.test(location.hostname) };
-  return json(demoWebhook, 200, { "cache-control": "no-store" });
+  return noStore(demoWebhook);
 }
 
 const realFetch = window.fetch.bind(window);
@@ -2706,7 +2795,7 @@ class DemoSocket extends EventTarget {
     const pane = paneOf(paneId);
     if (!pane || pane.agent || chats.has(paneId) || this.mode === "observe") return;
     let history = histories.get(paneId);
-    // xterm sends SGR wheel reports once demo history has enabled mouse reporting.
+    // The terminal sends SGR wheel reports once demo history has enabled mouse reporting.
     text = text.replace(/\x1b\[<(\d+);\d+;\d+[Mm]/g, (_report, value: string) => {
       const button = Number(value);
       if (history && (button & 64) !== 0) history.setOffset(history.offset + ((button & 1) === 0 ? 3 : -3));

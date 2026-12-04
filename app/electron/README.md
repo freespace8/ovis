@@ -38,18 +38,20 @@ when the Ovis pages have it (Korean, Japanese, Chinese; `src/text.ts`), English 
   (once an update is downloaded, see [Updates](#updates)), Quit Ovis. Closing the window keeps Ovis running in the tray; Quit stops the server.
   On a Linux desktop without a tray (GNOME without an AppIndicator extension), starting the app
   again shows the window: only one copy runs.
-- **Keep Computer Awake** (tray, off by default): **While an Agent Is Working** holds off system sleep
+- **Keep Computer Awake** (tray, on while plugged in by default): **While an Agent Is Working** holds off system sleep
   while any of this PC's agents works, so phones and browsers keep reaching it; the display may still
   turn off (`powerSaveBlocker` with `prevent-app-suspension`). On battery only with **Also on
   Battery**. While it holds, the tray's menu and tooltip say so and how many agents work; it lets go
   within a few seconds of the last one stopping. The server says how many work in
   `desktop-activity.json` in its state folder (`server/desktop-activity.ts`); the choice is kept in
-  `<user data>/awake.json`.
+  `<user data>/awake.json`. Until the user changes either item it holds on power only; a choice the
+  user saved, off included, stays.
 - **Links**: the server's own pages may open more Ovis windows; any other address opens in the
   default browser. A blank window a page opens for a sign-in sends its address to the default
   browser and closes. Only the microphone (dictation, never the camera), the clipboard,
   notifications and full screen are granted, and only to the server's own pages.
-- **Browser for links** (Settings → Chat → Files, system default unless chosen): a web link the
+- **Browser for links** (Settings → Chat → Files; until one is chosen, the built-in browser while it
+  is on and the system default otherwise): a web link the
   page opens (`kind` link in `src/lib/externalLink.ts`, through the `ovisBrowsers` bridge) opens in
   the browser chosen there; sign-ins, Ovis pages and mailto stay with the default browser.
   `src/browsers.ts` lists the browsers: Linux's `.desktop` files that take https, Windows'
@@ -221,14 +223,14 @@ bun run dist                 # stage, bundle, then dist/Ovis-<version>-<arch>.Ap
                              # installs to %LOCALAPPDATA%\Programs\ovis-desktop)
 ```
 
-`bun scripts/build.ts stage` downloads herdr-core 0.1.17 and Bun 1.4.4 for this machine
+`bun scripts/build.ts stage` downloads herdr-core 0.1.23 and Bun 1.4.4 for this machine
 (`scripts/runtimes.ts` pins their SHA-256; a mismatch stops the build), checks that each runs and
 says its version, builds the client (`bun run build` at the repository root) and copies the server
 with its production packages into `stage/`. Each build checks the cached downloads against their
 pins again and unpacks them afresh. It also adds the release's Rust PTY host
 (`scripts/pty-sidecar.ts install`, checked against the release manifest) when the release named
 by `package.json` was built from this checkout's PTY host sources, as on a release tag; otherwise
-the server uses Node for the few things that need a PTY host of its own, where the PC has Node. `bun run start` then runs the app from `stage/`
+the app has none, and a sign-in from Settings offers a terminal tab instead of a private one (its terminals run in hc either way; the app carries no Node or node-pty). `bun run start` then runs the app from `stage/`
 without packaging it. Nothing downloaded is committed.
 
 On macOS, run `OVIS_BUILD_STAGING=1 bun run dist` for a staging preview. If you stage and package
@@ -275,9 +277,10 @@ bun scripts/e2e.ts --update --from-tray       # the same, restarting from the tr
 ```
 
 It covers the first launch (connection screen, then Ovis), a terminal and an agent pane (a
-stand-in `claude`) in the app's core, quit and relaunch (the terminals keep running, the address
-stays), the tray's items, Browser for links on Linux (a browser of the run's own is listed, chosen
-and given a link as one argument), a killed app (the next start ends the server left behind) and, with
+stand-in `claude`) in the app's core, a lone Alt (the menu bar stays hidden and the page keeps the
+keys), quit and relaunch (the terminals keep running, the address stays), the tray's items,
+Browser for links on Linux (a browser of the run's own is listed, chosen and given a link as one
+argument), a killed app (the next start ends the server left behind) and, with
 `--update`, the app's updates: an AppImage in a folder that cannot be written keeps them off; a
 downloaded update's one notification and that notification's click, its line in the window and
 on the connection screen, a later check that leaves the held version alone, the downloaded file

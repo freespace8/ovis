@@ -3,7 +3,7 @@ import { directoryEntries } from "./directory-entries.ts";
 import { uptime } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { HerdrPane } from "../shared/protocol.ts";
-import { herdrRpc } from "./herdr/client.ts";
+import { paneProcessInfo } from "./herdr/client.ts";
 import { recentProcessTable } from "./gjc-runtime.ts";
 import { processAlive, processStartedAt, processStartedAtAsync } from "./process-start.ts";
 import { descendantProcesses, type ProcessRow } from "./windows-processes.ts";
@@ -172,7 +172,7 @@ export function processEnviron(pid: number): string[] | null {
  * say — a custom identity cannot be verified without it. A pane cwd goes stale the
  * moment a process moves, so it must never override either process-specific source.
  */
-function processCwd(process: { pid: number; cwd?: string }, cwd: string): string {
+function processCwd(process: { pid: number; cwd?: string | null }, cwd: string): string {
   if (typeof process.cwd === "string" && process.cwd) return process.cwd;
   try { return readlinkSync(`/proc/${process.pid}/cwd`); } catch { return cwd; }
 }
@@ -192,7 +192,7 @@ function processCwd(process: { pid: number; cwd?: string }, cwd: string): string
  *   the model it runs.
  */
 export function omoProcessIdentity(
-  process: { pid: number; argv?: string[]; cwd?: string },
+  process: { pid: number; argv?: string[] | null; cwd?: string | null },
   cwd: string,
   home: string,
   environOf: (pid: number) => readonly string[] | null = processEnviron,
@@ -234,6 +234,12 @@ const sessionDir = (cwd: string, agentDir: string) => join(agentDir, "sessions",
 // both ways.
 const HOLDER_START_TOLERANCE_MS = 3000;
 const HOLDER_START_LATE_MS = 60_000;
+// "now minus uptime" drifts as the clock is corrected (3.7 s over five days on a Mac), so a record's
+// boot and ours may part by up to 2 s a day since its process started, at most half a minute. A
+// process that started just now gets the 3 s bound: a clock step or another host since then is not
+// taken for drift.
+const HOLDER_BOOT_DRIFT_PER_DAY_MS = 2000;
+const HOLDER_BOOT_DRIFT_MAX_MS = 30_000;
 
 /** This host's boot instant as omo records it: the wall clock minus uptime, in whole seconds. null if unreadable. */
 export function hostBootAt(now = Date.now()): number | null {
@@ -253,7 +259,7 @@ export function hostBootAt(now = Date.now()): number | null {
  * so a record from before this pid's start is refused, and one up to a minute after it
  * is this process's own, read late, when it was written on this host since its boot.
  */
-export function heldSessionIds(dir: string, pid: number, startedAt: number | null, cwd?: string, bootAt: number | null = hostBootAt()): string[] {
+export function heldSessionIds(dir: string, pid: number, startedAt: number | null, cwd?: string, bootAt: number | null = hostBootAt(), now = Date.now()): string[] {
   const holders = join(dir, "session-holders");
   let names: string[] = [];
   try { names = readdirSync(holders); } catch { return []; }
@@ -265,7 +271,8 @@ export function heldSessionIds(dir: string, pid: number, startedAt: number | nul
       if (cwd !== undefined && record.cwd !== cwd) continue;
       if (startedAt !== null) {
         if (typeof record.processStartedAtMs !== "number") continue;
-        const thisBoot = bootAt !== null && typeof record.bootAtMs === "number" && Math.abs(record.bootAtMs - bootAt) <= HOLDER_START_TOLERANCE_MS;
+        const drift = Math.min(HOLDER_BOOT_DRIFT_MAX_MS, HOLDER_START_TOLERANCE_MS + Math.max(0, now - startedAt) * HOLDER_BOOT_DRIFT_PER_DAY_MS / 86_400_000);
+        const thisBoot = bootAt !== null && typeof record.bootAtMs === "number" && Math.abs(record.bootAtMs - bootAt) <= drift;
         const lag = record.processStartedAtMs - startedAt;
         if (lag < -HOLDER_START_TOLERANCE_MS || lag > (thisBoot ? HOLDER_START_LATE_MS : HOLDER_START_TOLERANCE_MS)) continue;
       }
@@ -389,7 +396,7 @@ function isLaunchStep(argv: readonly string[]): boolean {
   return script !== undefined && PACKAGE_RUNNER.test(script);
 }
 
-export type ProcessInfo = { process_info?: { shell_pid?: number; foreground_processes?: { pid: number; argv?: string[]; cwd?: string }[] } } | null;
+export type ProcessInfo = { process_info?: { shell_pid?: number | null; foreground_processes?: { pid: number; argv?: string[] | null; cwd?: string | null }[] } } | null;
 
 /**
  * herdr on Windows names only the pane's launcher in foreground_processes, not what the launcher
@@ -398,7 +405,7 @@ export type ProcessInfo = { process_info?: { shell_pid?: number; foreground_proc
  */
 export function withOmoDescendants(info: ProcessInfo, rows: readonly ProcessRow[], alive: (pid: number) => boolean = () => true): ProcessInfo {
   const shell = info?.process_info?.shell_pid;
-  if (shell === undefined) return info;
+  if (shell == null) return info;
   const foreground = info?.process_info?.foreground_processes ?? [];
   const named = new Set(foreground.map((entry) => entry.pid));
   const below = descendantProcesses(rows, shell);
@@ -434,7 +441,7 @@ export function withOmoDescendants(info: ProcessInfo, rows: readonly ProcessRow[
 
 export const processInfo = async (paneId: string): Promise<ProcessInfo> => {
   const [info, rows] = await Promise.all([
-    herdrRpc<NonNullable<ProcessInfo>>("pane.process_info", { pane_id: paneId }).catch(() => null),
+    paneProcessInfo(paneId).then((process_info) => ({ process_info }), () => null),
     process.platform === "win32" ? recentProcessTable() : Promise.resolve([]),
   ]);
   return withOmoDescendants(info, rows, processAlive);
@@ -477,7 +484,7 @@ export async function heldOmoProcess(
   return held ? { pid: held.pid, started: startOf(held.pid) } : null;
 }
 
-type OmoForeground = { pid: number; argv?: string[]; cwd?: string };
+type OmoForeground = { pid: number; argv?: string[] | null; cwd?: string | null };
 
 const paneFallbackCwd = (pane: HerdrPane): string =>
   (typeof pane.foreground_cwd === "string" && pane.foreground_cwd) || pane.cwd || "";
@@ -524,7 +531,7 @@ const inCwdGroup = (resolved: PaneResolution, cwd: string): boolean =>
  * canonical stores that pane's own processes resolved; another store's file of the same
  * id is a different session, and a pending holder never borrows it.
  */
-function omoTranscriptsResolved(cwd: string, panes: readonly PaneResolution[], home: string, startOf: (pid: number) => number | null = processStartedAt): Map<string, { path: string | null; pending: string | null; startedAt: number | null; identity?: string }> {
+function omoTranscriptsResolved(cwd: string, panes: readonly PaneResolution[], home: string, startOf: (pid: number) => number | null = processStartedAt, heldOnly = false): Map<string, { path: string | null; pending: string | null; startedAt: number | null; identity?: string }> {
   const runtimes: OmoRuntime[] = [];
   const agentDirs = new Set([defaultOmoAgentDir(home)]);
   const held = new Map<string, { id: string; dir: string; store: string | null }[]>();
@@ -599,7 +606,9 @@ function omoTranscriptsResolved(cwd: string, panes: readonly PaneResolution[], h
   };
   return new Map(current.map((runtime) => {
     const pending = runtime.ambiguous ? null : unwritten(runtime.paneId);
-    const path = pending === null ? selectOmoTranscript(runtime.paneId, files, current) : null;
+    const selected = pending === null ? selectOmoTranscript(runtime.paneId, files, current) : null;
+    // A guessed transcript may be useful for chat but never grants ownership of a stored session.
+    const path = selected !== null && (!heldOnly || runtime.paths.includes(selected)) ? selected : null;
     const identity = path === null ? undefined : files.find((file) => file.path === path)?.identity;
     return [runtime.paneId, { path, pending, startedAt: runtime.startedAt ?? since.get(runtime.paneId) ?? null, ...(identity === undefined ? {} : { identity }) }];
   }));
@@ -609,7 +618,7 @@ export function omoTranscriptsOfCwd(cwd: string, panes: HerdrPane[], infos: Read
   return omoTranscriptsResolved(cwd, panes.map((pane) => resolvePaneRuntime(pane, infos.get(pane.pane_id) ?? null, home, environOf)), home);
 }
 
-export async function omoSessionForPane(paneId: string, cwd: string, panes: HerdrPane[], home = userHome()): Promise<{ path: string | null; pending: string | null; identity?: string }> {
+export async function omoSessionForPane(paneId: string, cwd: string, panes: HerdrPane[], home = userHome(), heldOnly = false): Promise<{ path: string | null; pending: string | null; identity?: string }> {
   // A child model can change herdr's agent label: inspect each pane's processes once.
   const candidates = panes;
   const infos = new Map(await Promise.all(candidates.map(async (pane) => [pane.pane_id, await processInfo(pane.pane_id)] as const)));
@@ -618,7 +627,7 @@ export async function omoSessionForPane(paneId: string, cwd: string, panes: Herd
   const target = resolved.find((entry) => entry.pane.pane_id === paneId);
   // two holder-owning cwds fail closed: the pane cannot be bound to either
   if (target?.ambiguous) return { path: null, pending: null };
-  const session = omoTranscriptsResolved(target?.cwd ?? cwd, resolved, home, startOf).get(paneId);
+  const session = omoTranscriptsResolved(target?.cwd ?? cwd, resolved, home, startOf, heldOnly).get(paneId);
   return { path: session?.path ?? null, pending: session?.pending ?? null, ...(session?.identity === undefined ? {} : { identity: session.identity }) };
 }
 

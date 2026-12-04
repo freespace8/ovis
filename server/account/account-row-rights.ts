@@ -2,7 +2,7 @@
  * Dispatcher policy for an account-joined row on this PC. Row Revoke uses the PC's admission order;
  * signed records, including a signed remove, are independently authorized by their handler.
  */
-import { DISPATCH_READS, LOCAL_DRIVE_POSTS, MEMORY_POSTS, RELAY_CONTROLS, TAILSCALE_CONTROLS } from "../dispatch-routes.ts";
+import { DISPATCH_READS, LOCAL_DRIVE_POSTS, MEMORY_POSTS, RELAY_CONTROLS, SERVER_BROWSER_DRIVES, SERVER_BROWSER_READS, TAILSCALE_CONTROLS } from "../dispatch-routes.ts";
 
 export interface AccountCaller {
   readonly rowId: string;
@@ -62,12 +62,16 @@ export function accountRowMay(caller: AccountCaller, request: RowAction): RowVer
 const ROW = /^\/api\/devices\/([0-9a-f]{16})$/;
 const ROUTES: Readonly<Record<string, RowAction>> = {
   "POST /api/devices/revoke-all": { action: "revoke_all" },
+  // taking back an Always allow only narrows what agents may do: a driving device of the account may
+  "DELETE /api/agent-tools/always": { action: "drive" },
   "POST /api/devices/pair/start": { action: "pair_start" },
   "POST /api/devices/pair/cancel": { action: "pair_cancel" },
   "POST /api/account/link": { action: "link" },
   "POST /api/account/enroll": { action: "enroll" },
   "POST /api/account/relay-account": { action: "relay_account" },
   "POST /api/account/one-press": { action: "local_control" },
+  "POST /api/account/approval": { action: "local_control" },
+  "POST /api/account/move": { action: "local_control" },
   "POST /api/account/pc-proof": { action: "local_control" },
   "POST /api/account/ssh-add": { action: "local_control" },
   "POST /api/alerts/webhook": { action: "webhook" },
@@ -79,13 +83,6 @@ const ROUTES: Readonly<Record<string, RowAction>> = {
   "POST /api/push/status": { action: "push_subscribe" },
   "POST /api/push/test": { action: "push_subscribe" },
   "POST /api/account/records": { action: "records" },
-  // where the account's signed list stands, and its entries handed over: an entry proves itself, as a signed record does
-  "POST /api/account/list/head": { action: "records" },
-  "POST /api/account/list/page": { action: "records" },
-  // a device of the account names its list to this PC in its own session: the PC decides by what it holds itself
-  "POST /api/account/list/name": { action: "drive" },
-  // and a device that may add devices to that list asks this PC for its card, to sign the entry that gives it its keys
-  "POST /api/account/list/card": { action: "drive" },
   "POST /api/devices/pair": { action: "pair_start" },
   // a live member may mark a join seen for every window of this PC, as it may drive it
   "POST /api/devices/joins/seen": { action: "drive" },
@@ -140,10 +137,11 @@ export function accountRouteAction(method: string, pathname: string): RowAction 
   const machine = /^\/api\/machines\/([^/]+)\//.exec(pathname);
   if (machine?.[1] !== undefined) return { action: "route", machine: machine[1] };
   if (method === "POST" && (LOCAL_DRIVE_POSTS.includes(pathname) || MEMORY_POSTS.includes(pathname))) return { action: "drive" };
+  if ((method === "PUT" || method === "POST") && SERVER_BROWSER_DRIVES.test(pathname)) return { action: "drive" };
   return ROUTES[`${method} ${pathname}`] ?? null;
 }
 
 export function accountReadAllowed(method: string, pathname: string): boolean {
   const local = pathname.replace(/^\/api\/machines\/local\//, "/api/");
-  return method === "GET" && DISPATCH_READS.has(local);
+  return method === "GET" && (DISPATCH_READS.has(local) || SERVER_BROWSER_READS.test(local));
 }

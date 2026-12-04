@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, connect, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { meetsMinVersion } from "../../shared/agent-catalog.ts";
 import { CLAUDE_HOOK_MIN_VERSION, claudeApprovals } from "./claude.ts";
@@ -79,6 +79,78 @@ describe("which launches get the hook", () => {
     hub.stop();
     expect(hub.launchArgs("fake", "p1", ["--x"], "1.0.0")).toEqual(["--x"]);
     expect(existsSync(hub.address)).toBe(false);
+  });
+});
+
+describe("an agent an earlier run of the server started", () => {
+  const restarted = (root: string) => {
+    const waiting: (() => void)[] = [];
+    const hub = new ApprovalHub(join(root, "h"), [fake, claudeApprovals], { onHeld: () => waiting.shift()?.() });
+    started.push(hub);
+    return { hub, held: () => new Promise<void>((resolve) => waiting.push(resolve)) };
+  };
+  it("still reaches the hub after the server restarted, with the key it was launched with", async () => {
+    const { hub, root } = hubIn();
+    const hook = hookOf(hub.launchArgs("fake", "p1", undefined, "1.0.0")!);
+    hub.stop();
+    const again = restarted(root);
+    again.hub.resume();
+    const holding = again.held();
+    // the relay ends with no decision when no hub takes its request: that must not come first
+    const answer = ask(hook, { command: "make deploy", words: "Deploy" })();
+    expect(await Promise.race([holding.then(() => "held"), answer.then(() => "unheard")])).toBe("held");
+    const [request] = again.hub.held("p1");
+    expect(again.hub.settle("p1", request!.id, "allow")).toBe(true);
+    expect(await answer).toEqual({ decision: "allow" });
+  });
+  it("takes up no launch it forgot, nor one whose key file is gone or names another key", async () => {
+    const { hub, root } = hubIn();
+    const hooks = ["p1", "p2", "p3", "p4"].map((pane) => hookOf(hub.launchArgs("fake", pane, undefined, "1.0.0")!));
+    const keyFile = (hook: { args: string[] }) => hook.args[hook.args.indexOf("--launch-file") + 1]!;
+    hub.forget("p1");
+    hub.stop();
+    rmSync(keyFile(hooks[1]!));
+    writeFileSync(keyFile(hooks[2]!), "another key");
+    const again = restarted(root);
+    again.hub.resume();
+    // p4's launch alone is taken up: its hook is heard, the others' end with no decision and hold nothing
+    for (const hook of hooks.slice(0, 3)) expect(await ask(hook, { command: "make deploy" })()).toBeNull();
+    expect(["p1", "p2", "p3"].flatMap((pane) => again.hub.held(pane))).toEqual([]);
+    const holding = again.held();
+    const answer = ask(hooks[3]!, { command: "make deploy" })();
+    expect(await Promise.race([holding.then(() => "held"), answer.then(() => "unheard")])).toBe("held");
+    expect(again.hub.settle("p4", again.hub.held("p4")[0]!.id, "deny")).toBe(true);
+    expect(await answer).toEqual({ decision: "deny" });
+  });
+});
+
+describe("a launch's own files through a restart", () => {
+  it("keeps the settings file of a launch taken up again, which a Claude hc brings back starts with, and drops the others'", () => {
+    const { hub, root } = hubIn();
+    const settingsOf = (args: string[]) => args[args.indexOf("--settings") + 1]!;
+    const kept = settingsOf(hub.launchArgs("claude", "p1", ["--model", "opus"], CLAUDE_HOOK_MIN_VERSION)!);
+    const forgotten = settingsOf(hub.launchArgs("claude", "p2", ["--model", "haiku"], CLAUDE_HOOK_MIN_VERSION)!);
+    hub.forget("p2");
+    hub.stop();
+    const again = new ApprovalHub(join(root, "h"), [fake, claudeApprovals]);
+    started.push(again);
+    again.resume();
+    // regression: the restart's listen removed every settings file, so `claude --settings <it> --resume` exited at once
+    expect({ kept: existsSync(kept), forgotten: existsSync(forgotten) }).toEqual({ kept: true, forgotten: false });
+  });
+
+  it("keeps it for a state folder given relative too", () => {
+    // CodeRabbit on #5192: the settings file's path is resolved, the hub's folder was not
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-")));
+    roots.push(root);
+    const folder = relative(process.cwd(), join(root, "h"));
+    const hub = new ApprovalHub(folder, [claudeApprovals]);
+    const args = hub.launchArgs("claude", "p1", [], CLAUDE_HOOK_MIN_VERSION)!;
+    hub.stop();
+    const again = new ApprovalHub(folder, [claudeApprovals]);
+    started.push(again);
+    again.resume();
+    expect(existsSync(args[args.indexOf("--settings") + 1]!)).toBe(true);
   });
 });
 

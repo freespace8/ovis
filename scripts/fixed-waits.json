@@ -5,7 +5,6 @@
   "scripts/deep-link-demo-regression.ts": 3,
   "scripts/file-viewer-regression.ts": 1,
   "scripts/follow-focus-regression.ts": 1,
-  "scripts/ideal-state-behaviour-qa.ts": 1,
   "scripts/join/join.contract.test.ts": 1,
   "scripts/key-bar-hold-repeat-regression.ts": 2,
   "scripts/machine-conflict-regression.ts": 1,
@@ -15,7 +14,6 @@
   "scripts/plugin.test.ts": 5,
   "scripts/prompt-card-timing-demo-regression.ts": 3,
   "scripts/prompt-dock-demo-regression.ts": 5,
-  "scripts/pty-sidecar-bench.ts": 1,
   "scripts/restored-draft-demo-regression.ts": 1,
   "scripts/telemetry-regression.ts": 1,
   "scripts/terminal-command-backspace-regression.ts": 1,
@@ -42,6 +40,5 @@
   "server/shell-agent.ts": 1,
   "server/system-stats.ts": 1,
   "src/components/AccountSection.signInAddsPc.test.tsx": 6,
-  "src/lib/account/join.ts": 1,
-  "tui/testing/herdr-capture.ts": 1
+  "src/lib/account/join.ts": 1
 }

@@ -21,8 +21,18 @@ export function inNativeApp(): boolean {
   return bridge()?.isNativePlatform?.() === true;
 }
 
+/** An iPhone or iPad: iPadOS reports a Mac user agent, and touch points tell the two apart. */
+export function onIos(env: { userAgent: string; maxTouchPoints: number }): boolean {
+  return /iPhone|iPad|iPod/.test(env.userAgent) || (/Macintosh/.test(env.userAgent) && env.maxTouchPoints > 1);
+}
+
 export function inMacApp(): boolean {
   return typeof navigator !== "undefined" && /\bOvisMac\//.test(navigator.userAgent);
+}
+
+/** The desktop app (Electron, app/electron), whose user agent names Electron. */
+export function inDesktopApp(): boolean {
+  return typeof navigator !== "undefined" && /\bElectron\//.test(navigator.userAgent);
 }
 
 /** Whether this page runs inside the Android app, whose WebView draws no menu of its own for a long-pressed link. */

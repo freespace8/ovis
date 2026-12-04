@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, createElement } from "react";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import type { HarnessToolSetting } from "../../shared/harness-tool.ts";
@@ -11,95 +11,119 @@ const agent = (id: string, name: string, installed: boolean, version: string | n
 const agents = [agent("opencode", "OpenCode", true, "2.2.2"), agent("claude", "Claude Code", true, "2.1.331"), agent("gjc", "GJC", false)];
 
 describe("Settings > Agents > Let agents call other agents", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  const stored = new Map<string, string>();
-  let renderer: ReactTestRenderer | undefined;
+  let page: Page;
   let saved: unknown[] = [];
   let fetchSpy: { mockRestore(): void } | undefined;
 
   beforeEach(() => {
-    for (const key of ["window", "document", "navigator", "localStorage", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    stored.clear();
-    const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); } };
-    const events = new EventTarget();
-    const define = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    define("IS_REACT_ACT_ENVIRONMENT", true);
-    define("localStorage", storage);
-    define("navigator", { languages: ["en-US"], platform: "Linux" });
-    define("window", { localStorage: storage, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
-    define("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    page = openPage();
     saved = [];
     fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { settings: { agentHarnessTool: HarnessToolSetting } };
       saved.push(body.settings.agentHarnessTool);
       return Response.json({ revision: saved.length, settings: body.settings });
     }, { preconnect: globalThis.fetch.preconnect }));
-    define("document", { documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } }, querySelector: () => null });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await page.close();
     fetchSpy?.mockRestore();
-    act(() => { renderer?.unmount(); });
-    renderer = undefined;
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   });
 
-  const mount = (watching = false, shown = agents) => act(() => {
-    renderer = create(createElement(SettingsProvider, null, createElement(AgentCallsRows, { agents: shown, watching })));
-  });
-  const toggle = () => renderer!.root.findByProps({ role: "switch" });
-  const chips = () => renderer!.root.findAll((node) => node.type === "button" && node.props.className === "settings-chip");
+  const mount = (watching = false, shown = agents) => page.render(createElement(SettingsProvider, null, createElement(AgentCallsRows, { agents: shown, watching })));
+  const toggle = () => page.container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const chips = () => [...page.container.querySelectorAll<HTMLButtonElement>('button[class="settings-chip"]')];
 
-  it("starts on with installed ACP agents already selected", () => {
-    mount();
-    expect(toggle().props["aria-checked"]).toBe(true);
-    expect(chips().map((chip) => [chip.children.join(""), chip.props["aria-pressed"]])).toEqual([["OpenCode", true], ["Claude Code", true]]);
+  it("starts on with installed ACP agents already selected", async () => {
+    await mount();
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["OpenCode", "true"], ["Claude Code", "true"]]);
   });
 
   it("writes this PC's grant straight to its server when an agent is unticked and delegation is turned off", async () => {
-    mount();
-    const openCode = chips().find((chip) => chip.children.join("") === "OpenCode");
+    await mount();
+    const openCode = chips().find((chip) => chip.textContent === "OpenCode");
     if (!openCode) throw new Error("Expected an OpenCode chip");
-    await act(async () => { openCode.props.onClick(); });
-    await act(async () => { toggle().props.onClick(); });
+    await act(async () => { openCode.click(); });
+    await act(async () => { toggle().click(); });
     expect(saved).toEqual([
-      { level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc"] },
-      { level: "view", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc"] },
+      { level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro", "kimi", "qwen", "omo", "omp"] },
+      { level: "view", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro", "kimi", "qwen", "omo", "omp"] },
     ]);
     expect(chips()).toHaveLength(0);
   });
 
-  it("offers installed ACP agents even at unknown versions but omits agents without an ACP launch", () => {
-    mount(false, [agent("opencode", "OpenCode", true, "2.2.3"), agent("claude", "Claude Code", true), agent("pi", "pi", true)]);
-    expect(chips().map((chip) => chip.children.join(""))).toEqual(["OpenCode", "Claude Code"]);
+  it("turns Lead agents on and off as this PC's own grant, offered only while agents may call others", async () => {
+    await mount();
+    const lead = () => page.container.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1];
+    expect(lead()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { lead()!.click(); });
+    expect(saved.at(-1)).toMatchObject({ level: "start", lead: true });
+    await act(async () => { lead()!.click(); });
+    expect(saved.at(-1)).not.toHaveProperty("lead");
+    await act(async () => { toggle().click(); });
+    expect(lead()).toBeUndefined();
+  });
+
+  it("offers installed ACP agents even at unknown versions but omits agents no wire can open for an agent", async () => {
+    await mount(false, [agent("opencode", "OpenCode", true, "2.2.3"), agent("claude", "Claude Code", true), agent("letta", "Letta Code", true)]);
+    expect(chips().map((chip) => chip.textContent)).toEqual(["OpenCode", "Claude Code"]);
   });
 
   it("lets a person deselect GJC when it is installed", async () => {
-    mount(false, [agent("gjc", "GJC", true, "0.18.12")]);
-    const gjc = chips().find((chip) => chip.children.join("") === "GJC");
+    await mount(false, [agent("gjc", "GJC", true, "0.18.12")]);
+    const gjc = chips().find((chip) => chip.textContent === "GJC");
     if (!gjc) throw new Error("Expected a GJC chip");
-    expect(gjc.props["aria-pressed"]).toBe(true);
-    await act(async () => { gjc.props.onClick(); });
-    expect(chips().map((chip) => [chip.children.join(""), chip.props["aria-pressed"]])).toEqual([["GJC", false]]);
-    expect(saved).toEqual([{ level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "opencode", "agy"] }]);
+    expect(gjc.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { gjc.click(); });
+    expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["GJC", "false"]]);
+    expect(saved).toEqual([{ level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "opencode", "agy", "gemini", "kiro", "kimi", "qwen", "omo", "omp"] }]);
   });
 
-  it("offers Codex and Copilot but not installed agents without an ACP launch", () => {
-    mount(false, [agent("codex", "Codex", true, "0.171.0"), agent("copilot", "GitHub Copilot", true, "1.0.109"), agent("omo", "OmO", true)]);
-    expect(chips().map((chip) => chip.children.join(""))).toEqual(["Codex", "GitHub Copilot"]);
+  it("offers Codex and Copilot but not installed agents no wire can open for an agent", async () => {
+    await mount(false, [agent("codex", "Codex", true, "0.171.0"), agent("copilot", "GitHub Copilot", true, "1.0.109"), agent("muse", "Muse", true)]);
+    expect(chips().map((chip) => chip.textContent)).toEqual(["Codex", "GitHub Copilot"]);
   });
 
-  it("offers installed agy and GJC with the other ACP harnesses", () => {
-    mount(false, [agent("agy", "agy", true, "1.5.16"), agent("gjc", "GJC", true, "0.18.12")]);
-    expect(chips().map((chip) => chip.children.join(""))).toEqual(["agy", "GJC"]);
+  it("offers installed agy and GJC with the other ACP harnesses", async () => {
+    await mount(false, [agent("agy", "agy", true, "1.5.16"), agent("gjc", "GJC", true, "0.18.12")]);
+    expect(chips().map((chip) => chip.textContent)).toEqual(["agy", "GJC"]);
   });
 
-  it("cannot be changed from a watching device", () => {
-    mount(true);
-    expect(toggle().props.disabled).toBe(true);
+  it("names Prime Agent as running code unasked and leaves it unselected", async () => {
+    await mount(false, [agent("claude", "Claude Code", true), agent("prime-agent", "Prime Agent", true, "0.10.5")]);
+    expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["Claude Code", "true"], ["Prime Agent", "false"]]);
+    expect(page.container.querySelector(".settings-condition")?.textContent).toContain("Prime Agent");
+  });
+
+  it("names no agent when none of those offered runs unasked", async () => {
+    await mount();
+    expect(page.container.querySelector(".settings-condition")).toBeNull();
+  });
+
+  it("cannot be changed from a watching device", async () => {
+    await mount(true);
+    expect(toggle().disabled).toBe(true);
+  });
+});
+
+describe("Settings > Agents > Always allowed on other PCs", () => {
+  it("lists the owner's pairs and takes one back from its row", async () => {
+    const page = openPage();
+    let pairs = [{ id: "g1", caller: "claude", pane: "t1", machine: { id: "m-desk", name: "desk" }, by: "phone", at: 1 }];
+    const asked: string[] = [];
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
+      asked.push(`${init?.method ?? "GET"} ${String(url)}`);
+      if (init?.method === "DELETE") { pairs = []; return Response.json({ ok: true }); }
+      return Response.json({ pairs });
+    }, { preconnect: globalThis.fetch.preconnect }));
+    try {
+      await page.render(createElement(SettingsProvider, null, createElement(AgentCallsRows, { agents, watching: false })));
+      const remove = page.one<HTMLButtonElement>(".quick-replies-list button");
+      expect(page.one(".always-pair").textContent).toBe("claude on desk");
+      await act(async () => { remove.click(); });
+      expect(asked).toContain("DELETE /api/agent-tools/always?id=g1");
+      expect(page.container.querySelector(".always-pair")).toBeNull();
+    } finally { await page.close(); fetchSpy.mockRestore(); }
   });
 });

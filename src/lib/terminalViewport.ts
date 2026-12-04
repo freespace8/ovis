@@ -1,4 +1,14 @@
 import type { PaneFindMatch, PaneScrollInfo } from "../../shared/protocol.ts";
+import type { GhosttyTerminal } from "./ghostty/terminal.ts";
+
+/** A new controller still displays the old owner's grid. Adopt its grant before drawing the first
+ * frame; otherwise an active driver ignores geometry echoes, which may lag a later local fit. */
+export function adoptPaneGrid(term: Pick<GhosttyTerminal, "cols" | "rows" | "resize">,
+  grid: { cols: number; rows: number; fixed?: boolean; windows_fit?: boolean }, wasFixed: boolean, drives: boolean): boolean {
+  if (drives && !(wasFixed && grid.fixed === false && grid.windows_fit)) return false;
+  if (term.cols !== grid.cols || term.rows !== grid.rows) term.resize(grid.cols, grid.rows);
+  return true;
+}
 
 export interface ViewportCell { chars: string; width: number }
 export interface FindCellRect { row: number; col: number; width: number; current: boolean }
@@ -39,10 +49,11 @@ export function idleScrollPollDelay(idleReads: number): number {
   return Math.min(SCROLL_POLL_IDLE_MAX_MS, 1000 * 2 ** Math.min(reads, 4));
 }
 /** The poll's next delay: busy while something is moving (at the follow pace when `outputOnly` and the view
- * sits at the bottom), 1 s while scrolled up into history (herdr can hold that view still while output grows
- * the history below it, which sends this client no bytes to wake the poll), else the idle backoff. */
-export function scrollPollDelay(busy: boolean, idleReads: number, metrics: PaneScrollInfo | null | undefined, outputOnly = false): number {
-  if (busy) return outputOnly && validScroll(metrics) && metrics.offset_from_bottom === 0 ? SCROLL_POLL_FOLLOW_MS : SCROLL_POLL_BUSY_MS;
+ * sits at the bottom, or the server answered that the pane keeps no scroll position, `noScroll`: herdr-core's
+ * terminals have none to follow), 1 s while scrolled up into history (herdr can hold that view still while
+ * output grows the history below it, which sends this client no bytes to wake the poll), else the idle backoff. */
+export function scrollPollDelay(busy: boolean, idleReads: number, metrics: PaneScrollInfo | null | undefined, outputOnly = false, noScroll = false): number {
+  if (busy) return outputOnly && (validScroll(metrics) ? metrics.offset_from_bottom === 0 : noScroll && metrics === null) ? SCROLL_POLL_FOLLOW_MS : SCROLL_POLL_BUSY_MS;
   if (validScroll(metrics) && metrics.offset_from_bottom > 0) return 1000;
   return idleScrollPollDelay(idleReads);
 }

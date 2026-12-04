@@ -147,7 +147,6 @@ describe("browser lane", () => {
       { script: "scripts/workspace-rows-regression.ts", seconds: expect.any(Number), code: 0 },
       { script: "scripts/pending-pane-switch-regression.ts", seconds: expect.any(Number), code: 0 },
       { script: "scripts/lan-exposure-notice-regression.ts", seconds: expect.any(Number), code: 0 },
-      { script: "scripts/terminal-dispose-browser-qa.ts", seconds: expect.any(Number), code: 0 },
       { script: "scripts/herdr-restart-regression.ts", seconds: expect.any(Number), code: 0 },
       { script: "scripts/sticky-modifiers-regression.ts", seconds: expect.any(Number), code: 7 },
     ]);
@@ -204,11 +203,8 @@ const MANUAL_BROWSER_SCRIPTS = [
   "scripts/output-browser-qa.ts",
   "scripts/session-links-browser-qa.ts", // a second herdr session beside the lane's: run by hand with `bun run check run --build`
   "scripts/skill-activity-browser-qa.ts",
-  "scripts/terminal-arrows-core-regression.ts", // a real hc (OVIS_TEST_HC_BIN), which no browser lane installs
-  "scripts/terminal-file-links-regression.ts",
   "scripts/updates-off-browser-qa.ts", // two servers, one with updates on as the control: run by hand with `bun run check run --build`
   "scripts/update-browser-qa.ts", // a private Git remote and install (docs/app-updates.md)
-  "scripts/windows-lens-browser-qa.ts",
   "scripts/windows-terminal-browser-qa.ts", // native Windows: .github/workflows/windows-terminal-qa.yml
 ];
 

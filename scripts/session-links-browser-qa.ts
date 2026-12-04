@@ -9,6 +9,7 @@ import { createServer } from "../server/index.ts";
 import { paneRead, ping, workspaceCreate } from "../server/herdr/client.ts";
 import { systemUsageContext, UsageService } from "../server/usage.ts";
 import { sessionMachineId } from "../shared/machines.ts";
+import { appContext } from "./app-context.ts";
 import { chromePath } from "./chrome-path.ts";
 import { testShellEnv } from "./test-shell.ts";
 
@@ -43,9 +44,8 @@ interface Case { name: string; machineId: string; workspace: string; pane: strin
 
 async function ownerMakesLink(owner: Page, target: Case, machineName: string): Promise<string> {
   const group = owner.locator(".machine-group").filter({ has: owner.locator(".machine-name", { hasText: machineName }) });
-  // a row's actions show while the pointer is over it
-  await group.locator(".machine-header").hover();
-  await group.locator(".machine-manage").click();
+  // the PC's menu opens on its header with a right-click
+  await group.locator(".machine-header").click({ button: "right" });
   await owner.getByRole("menuitem", { name: "Private link…" }).click();
   const dialog = owner.getByRole("dialog", { name: /Private link to/ });
   await dialog.getByRole("button", { name: "Create private link" }).click();
@@ -79,9 +79,14 @@ async function visitorFlow(context: BrowserContext, url: string, target: Case, o
   assert.ok(!page.url().includes("/s/") && !page.url().includes(url.split("/s/")[1]!), `${target.name}: no token in the address`);
   // nothing of the PC around the session
   assert.equal(await page.locator(".machine-group").count(), 1, `${target.name}: one machine in the sidebar`);
-  for (const absent of [".machine-manage", ".sidebar-account-pcs"]) {
-    assert.equal(await page.locator(absent).count(), 0, `${target.name}: no ${absent}`);
+  assert.equal(await page.locator(".sidebar-account-pcs").count(), 0, `${target.name}: no .sidebar-account-pcs`);
+  // the machine's menu offers a new workspace and none of the PC's own controls
+  await page.locator(".machine-header").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New workspace" }).waitFor();
+  for (const absent of ["Private link…", "Hide on this device", "Rename…"]) {
+    assert.equal(await page.getByRole("menuitem", { name: absent }).count(), 0, `${target.name}: no ${absent} in the menu`);
   }
+  await page.keyboard.press("Escape");
   // the pane's terminal takes typing, which reaches the pane
   await page.locator(".workspace-header", { hasText: target.workspace }).first().click();
   const evidence = process.env["UI_EVIDENCE_DIR"];
@@ -162,7 +167,7 @@ try {
   const origin = `http://127.0.0.1:${server.port}`;
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox", "--accept-lang=en-US"] });
 
-  const ownerContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ownerContext = await appContext(browser, { viewport: { width: 1280, height: 800 } });
   await ownerContext.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })); });
   const signIn = await ownerContext.request.post(`${origin}/api/auth`, { data: { token: TOKEN }, headers: { "x-herdr-machine": "1", origin } });
   assert.equal(signIn.status(), 204);
@@ -177,7 +182,7 @@ try {
     const url = await ownerMakesLink(owner, target, name);
     console.log(`${target.name}: owner made a link (${url.replace(/\/s\/.*/, "/s/…")})`);
     // (b, c) a fresh browser with the link and nothing else
-    const visitorContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const visitorContext = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     // a named font would have the page ask the PC's fonts folder, which a link may not read
     // only on the first page: a later one must find what the visitor changed in Settings
     await visitorContext.addInitScript(() => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", uiFontFamily: "QA Link Font", chatFontFamily: "QA Link Font" })); });

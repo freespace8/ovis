@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { appFaces } from "./app-faces.ts";
 import panes from "../site/demo/fixtures/panes.json";
+import type { PaneModelChoice } from "../shared/pane-model.ts";
 import { buildDemoApp } from "./demo-build.ts";
-import { serveDemo } from "./demo-server.ts";
+import { withDemoBrowser } from "./demo-browser.ts";
+import { DEMO_PREFIX, serveDemo } from "./demo-server.ts";
 
 // All files and HTTP traffic stay in this disposable, loopback-only app; no herdr session is opened.
 
@@ -13,7 +15,12 @@ import { serveDemo } from "./demo-server.ts";
 const LONG_MODEL = "gpt-5.6-sol-codex-preview-2026-10";
 const NAMED = ["gpt-5.6", "claude-opus-5-5"] as const;
 
-interface Case { model: string | null; agent?: "claude" | "codex" | "pi" | "omo"; provider?: string; pending?: boolean; effort?: string | null; status?: "working" | "idle"; mic?: boolean; ring?: boolean; chatFontSize?: number | null; showUsage?: boolean; weeklyOnly?: boolean; suggestion?: string | null; suggestionChip?: boolean; contextUsed?: number; stream?: number; freezeConversation?: boolean; language?: "en" | "ko" | "ja" | "zh"; theme?: "light" | "dark"; scale?: number; autoSend?: boolean; uiFontSize?: number; mode?: string; noChip?: boolean; step?: boolean }
+/**
+ * `models`: what the pane's agent lists to choose from (GET /api/pane/model), which makes the pill's model the button
+ * that opens the picker; without it the demo's own answer stands (404: the pill is words alone). `height`: the
+ * viewport's, where a case needs another than 844.
+ */
+interface Case { model: string | null; models?: readonly PaneModelChoice[]; height?: number; agent?: "claude" | "codex" | "pi" | "omo"; provider?: string; pending?: boolean; effort?: string | null; status?: "working" | "idle"; mic?: boolean; ring?: boolean; chatFontSize?: number | null; showUsage?: boolean; weeklyOnly?: boolean; suggestion?: string | null; suggestionChip?: boolean; contextUsed?: number; stream?: number; freezeConversation?: boolean; language?: "en" | "ko" | "ja" | "zh"; theme?: "light" | "dark"; scale?: number; autoSend?: boolean; uiFontSize?: number; mode?: string; noChip?: boolean; step?: boolean }
 type Draw = "full" | "no-effort" | "out";
 interface ComposerScrollGeometry {
   height: number;
@@ -109,12 +116,8 @@ const upload = async (page: Page): Promise<void> => {
   assert.equal(await page.locator(".composer-status-hint").textContent(), "· Uploading file…");
 };
 
-export async function composerFitDemo(app: string) {
-  await buildDemoApp(app);
-  const index = join(app, "index.html");
-  const html = readFileSync(index, "utf8");
-  assert.match(html, /<script type="module"/);
-  const patch = `<script>(() => {
+/** The demo's page patched for these cases: herdr's answers without the step in progress, before the demo's transport. */
+const BEFORE_TRANSPORT = `<script>(() => {
     const TARGET = ${JSON.stringify(panes.api)};
     const fix = (value) => {
       if (!value || typeof value !== "object") return value;
@@ -156,7 +159,9 @@ export async function composerFitDemo(app: string) {
     const json = Response.prototype.json;
     Response.prototype.json = async function () { return fix(await json.call(this)); };
   })();</script>`;
-  writeFileSync(index, html.replace(/<script type="module"/, () => `${patch}\n    <script src="./demo-transport.js"></script>\n    <script>(() => { const Socket = window.WebSocket; const Wrapped = function(...args) { if (window.fitOffline) return new window.fitNativeSocket("ws://127.0.0.1:9/offline"); const socket = new Socket(...args); window.fitSocket = socket;
+
+/** Its socket and fetch wrapped after the demo's transport, so a case holds, answers or fails a send and lists models. */
+const AFTER_TRANSPORT = `\n    <script>(() => { const Socket = window.WebSocket; const Wrapped = function(...args) { if (window.fitOffline) return new window.fitNativeSocket("ws://127.0.0.1:9/offline"); const socket = new Socket(...args); window.fitSocket = socket;
       const send = socket.send.bind(socket);
       socket.send = (raw) => {
         const frame = JSON.parse(raw);
@@ -167,35 +172,61 @@ export async function composerFitDemo(app: string) {
           ...(ok ? {} : { code: "agent_not_ready", message: "The demo agent cannot take this submission." }),
         }) }));
       };
-      return socket; }; Object.assign(Wrapped, { CONNECTING: Socket.CONNECTING, OPEN: Socket.OPEN, CLOSING: Socket.CLOSING, CLOSED: Socket.CLOSED }); window.WebSocket = Wrapped; const demoFetch = window.fetch; window.fetch = (input, init) => String(typeof input === "string" ? input : input.url ?? input).includes("/pane/image") ? new Promise(() => {}) : demoFetch(input, init); })();</script>\n    <script type="module"`));
+      return socket; }; Object.assign(Wrapped, { CONNECTING: Socket.CONNECTING, OPEN: Socket.OPEN, CLOSING: Socket.CLOSING, CLOSED: Socket.CLOSED }); window.WebSocket = Wrapped; const demoFetch = window.fetch; window.fetch = (input, init) => {
+      const url = String(typeof input === "string" ? input : input.url ?? input);
+      if (url.includes("/pane/image")) return new Promise(() => {});
+      if (window.fitCase.models && url.includes("/pane/model")) return Promise.resolve(Response.json({ via: "codex", models: window.fitCase.models,
+        efforts: ["low", "medium", "high", "xhigh"].map((id) => ({ id, label: id })), current: { model: window.fitCase.model, effort: window.fitCase.effort } }));
+      return demoFetch(input, init); }; })();</script>`;
+
+type WithCard = (browser: Browser, width: number, state: Case, run: (page: Page) => Promise<void>) => Promise<void>;
+
+const paneUrl = (baseUrl: string): string => `${baseUrl}?pane=${encodeURIComponent(panes.api)}`;
+
+const cardOpener = (url: string): WithCard => async (browser, width, state, run) => {
+  const touch = width <= 480;
+  const context = await browser.newContext({ viewport: { width, height: state.height ?? 844 }, hasTouch: touch, isMobile: touch, locale: state.language ?? "en-US", ...(state.scale ? { deviceScaleFactor: state.scale } : {}) });
+  try {
+    await context.addInitScript((fitCase) => {
+      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: fitCase.language ?? "en", voiceInput: fitCase.mic ? "on" : "off", suggestionChip: fitCase.suggestionChip ?? false, chatFontSize: fitCase.chatFontSize ?? null, showUsage: fitCase.showUsage ?? false, usageCount: "used", ...(fitCase.theme ? { theme: fitCase.theme } : {}), ...(fitCase.uiFontSize ? { uiFontSize: fitCase.uiFontSize } : {}), ...(fitCase.autoSend === undefined ? {} : { autoSendQueued: fitCase.autoSend }) }));
+      Object.assign(window, { fitCase });
+    }, { agent: "claude", pending: true, status: "working", effort: "xhigh", mic: false, ring: true, ...state });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error" && message.text().includes("ResizeObserver")) errors.push(message.text()); });
+    await page.goto(`${url}&view=chat`);
+    await page.locator(".conn-live").waitFor({ state: "attached" });
+    await page.locator(".terminal-stack.is-chat").waitFor();
+    await page.locator(".composer-model").waitFor({ state: "attached" });
+    await appFaces(page);
+    await run(page);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+};
+
+export async function composerFitDemo(app: string) {
+  await buildDemoApp(app);
+  const index = join(app, "index.html");
+  const html = readFileSync(index, "utf8");
+  assert.match(html, /<script type="module"/);
+  writeFileSync(index, html.replace(/<script type="module"/, () => `${BEFORE_TRANSPORT}\n    <script src="./demo-transport.js"></script>${AFTER_TRANSPORT}\n    <script type="module"`));
 
   const server = serveDemo(app);
-  const url = `http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/?pane=${encodeURIComponent(panes.api)}`;
+  const url = paneUrl(`http://127.0.0.1:${server.port}${DEMO_PREFIX}`);
+  return { server, url, withCard: cardOpener(url) };
+}
 
-  const withCard = async (browser: Browser, width: number, state: Case, run: (page: Page) => Promise<void>): Promise<void> => {
-    const touch = width <= 480;
-    const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch, locale: state.language ?? "en-US", ...(state.scale ? { deviceScaleFactor: state.scale } : {}) });
-    try {
-      await context.addInitScript((fitCase) => {
-        if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: fitCase.language ?? "en", voiceInput: fitCase.mic ? "on" : "off", suggestionChip: fitCase.suggestionChip ?? false, chatFontSize: fitCase.chatFontSize ?? null, showUsage: fitCase.showUsage ?? false, usageCount: "used", ...(fitCase.theme ? { theme: fitCase.theme } : {}), ...(fitCase.uiFontSize ? { uiFontSize: fitCase.uiFontSize } : {}), ...(fitCase.autoSend === undefined ? {} : { autoSendQueued: fitCase.autoSend }) }));
-        Object.assign(window, { fitCase });
-      }, { agent: "claude", pending: true, status: "working", effort: "xhigh", mic: false, ring: true, ...state });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => { if (message.type() === "error" && message.text().includes("ResizeObserver")) errors.push(message.text()); });
-      await page.goto(`${url}&view=chat`);
-      await page.locator(".conn-live").waitFor({ state: "attached" });
-      await page.locator(".terminal-stack.is-chat").waitFor();
-      await page.locator(".composer-model").waitFor({ state: "attached" });
-      await appFaces(page);
-      await run(page);
-      assert.deepEqual(errors, []);
-    } finally {
-      await context.close();
-    }
-  };
-  return { server, url, withCard };
+/** The composer cases in withDemoBrowser's demo and browser (scripts/demo-browser.ts), with the page patched as above. */
+export async function withComposerFitDemo(
+  run: (ctx: { app: string; browser: Browser; url: string; withCard: WithCard }) => Promise<void>,
+): Promise<void> {
+  await withDemoBrowser({ tempPrefix: "herdr-composer-fit-demo-", beforeTransport: `${BEFORE_TRANSPORT}\n    `, afterTransport: AFTER_TRANSPORT }, ({ app, browser, baseUrl }) => {
+    const url = paneUrl(baseUrl);
+    return run({ app, browser, url, withCard: cardOpener(url) });
+  });
 }
 
 export { LONG_MODEL, draft, drawn, measure, upload, type Case, type ComposerScrollGeometry, type Draw };

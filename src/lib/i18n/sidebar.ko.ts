@@ -1,7 +1,7 @@
 /**
  * Korean for the keys only the sidebar files use:
  * components/Sidebar.tsx, components/AgentSidebar.tsx, components/SidebarResizer.tsx,
- * components/SidebarSplit.tsx, components/InboxList.tsx, lib/inboxRow.ts.
+ * components/SidebarSplit.tsx.
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SIDEBAR_KO: Record<string, string> = {
@@ -17,7 +17,7 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Pinned": "고정됨",
   "Background agents": "백그라운드 에이전트",
   "+{n} background": "+{n} 백그라운드",
-  "+{n} resting": "+{n} 쉬는 중",
+  "+{n} resting": "+{n} 준비됨",
   "Background workspaces": "백그라운드 워크스페이스",
   "Helpers": "도우미",
   "Helpers of {title}": "{title}의 도우미",
@@ -33,17 +33,6 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Loading agents…": "에이전트 불러오는 중…",
   "Herdr workspaces": "herdr 워크스페이스",
   "No agents running": "실행 중인 에이전트가 없습니다",
-  "Clear search": "검색어 지우기",
-  "Nothing is running yet": "아직 실행 중인 것이 없습니다",
-  "Couldn't load the list.": "목록을 불러오지 못했습니다.",
-  "Retrying…": "다시 시도하는 중…",
-  "Use + to start a workspace": "+ 버튼으로 워크스페이스를 시작하세요",
-  "No results": "결과 없음",
-  "You: {text}": "나: {text}",
-  "Turn failed": "오류",
-  "Filter by state": "상태로 거르기",
-  "Search agents": "에이전트 검색",
-  "Filter by state: {state}": "상태로 거르기: {state}",
   "Expand worktrees of {name}": "{name}의 워크트리 펼치기",
   "Collapse worktrees of {name}": "{name}의 워크트리 접기",
   "Agents: {names}": "에이전트: {names}",
@@ -51,7 +40,6 @@ export const SIDEBAR_KO: Record<string, string> = {
   "No workspaces yet": "아직 워크스페이스가 없습니다",
   "Workspace name": "워크스페이스 이름",
   "Reorder workspace {name}": "워크스페이스 {name} 순서 바꾸기",
-  "Drag to reorder · Alt+↑/↓": "끌어서 순서 바꾸기 · Alt+↑/↓",
   "Resize sidebar": "사이드바 너비 조절",
   "Resize PCs and Agents": "PC와 에이전트 높이 조절",
   "More for {title}": "{title} 더보기",
@@ -75,9 +63,8 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Close group": "그룹 닫기",
   "Collapse": "접기",
   "Expand": "펼치기",
-  "Working": "실행",
-  "Working, waiting on background work": "실행, 백그라운드 작업 대기 중",
-  "Idle": "대기",
+  "Working": "작업 중",
+  "Idle": "준비됨",
   "{count} need you": "응답 필요 {count}개",
   "Agent state unknown": "에이전트 상태 알 수 없음",
   "Move to {group}": "{group}(으)로 옮기기",
@@ -87,4 +74,5 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Stopped": "멈춤",
   "Stop agents it called ({count})": "부른 에이전트 모두 멈추기 ({count})",
   "Some agents it called were not stopped. Try again.": "부른 에이전트 일부를 멈추지 못했습니다. 다시 시도하세요.",
+  "Close tab ({n} panes)": "탭 닫기 (패널 {n}개)",
 };

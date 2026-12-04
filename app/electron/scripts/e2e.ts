@@ -386,6 +386,11 @@ async function lifecycle(app: string): Promise<void> {
     return JSON.stringify(read).includes(`${marker}`) && JSON.stringify(read).split(marker).length > 2 ? true : null;
   }, 30_000).catch(() => false);
   check("a new terminal runs what is typed into it", echoed === true, terminal.pane_id);
+  // an agent typed in it reaches the app's own ovis by name, and by OVIS_CLI where a profile sets PATH afresh
+  const launcher = join(userData, "cli", "ovis");
+  await api(origin, "/api/pane/input", { pane_id: terminal.pane_id, text: `[ "$(command -v ovis)" = "$OVIS_CLI" ] && "$OVIS_CLI" browser --help >/dev/null && echo ${marker}_"cli"_"$OVIS_CLI"\r` });
+  const named = await until("the app's ovis in the terminal", async () => JSON.stringify(await api(origin, `/api/pane/read?pane_id=${encodeURIComponent(terminal.pane_id)}&source=recent&lines=50`)).includes(`${marker}_cli_${launcher}`) || null, 30_000).catch(() => false);
+  check("a new terminal runs the app's ovis, first on its PATH and named in OVIS_CLI", named === true, launcher);
   const agent = await api<{ pane_id: string; agent_started: boolean; error?: { message: string } }>(origin, "/api/workspace/create", { label: "e2e agent", cwd: join(root, "work"), agent: { kind: "claude" } });
   check("an agent pane starts", agent.agent_started, agent.error?.message ?? agent.pane_id);
   const running = await until("claude in front of the agent pane", async () => runsClaude(await terminalInfo(userData, agent.pane_id)) || null, 30_000).catch(() => false);
@@ -397,6 +402,17 @@ async function lifecycle(app: string): Promise<void> {
   await ovisLoaded(first);
   check("the window lists the terminal and the agent", await listsBoth(first));
   await screenshot(first, "3-terminal-and-agent");
+  if (process.platform !== "darwin") {
+    // a lone Alt stays the page's (a terminal's Alt chords) and never opens the hidden menu bar, which would take the keys after it
+    await first.inspector.eval(`(() => { const contents = e2e.window().webContents; contents.focus(); for (const type of ["keyDown", "keyUp"]) contents.sendInputEvent({ type, keyCode: "Alt" }); return true; })()`);
+    let looks = 0;
+    const menuBar = await until("the menu bar shown by a lone Alt", async () => {
+      const taken = await first.inspector.eval<boolean>("e2e.window().isMenuBarVisible() || !e2e.window().webContents.isFocused()");
+      looks += 1;
+      return taken;
+    }, 5_000).catch(() => false);
+    check("a lone Alt keeps the menu bar hidden and the page focused", menuBar === false && looks > 0, `${looks} looks`);
+  }
 
   const serverPid = saved(first).server?.pid ?? -1;
   check("quit ends the app", await quit(first, "quit"));

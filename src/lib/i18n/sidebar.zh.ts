@@ -1,7 +1,7 @@
 /**
  * Simplified Chinese for the keys only the sidebar files use:
  * components/Sidebar.tsx, components/AgentSidebar.tsx, components/SidebarResizer.tsx,
- * components/SidebarSplit.tsx, components/InboxList.tsx, lib/inboxRow.ts.
+ * components/SidebarSplit.tsx.
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SIDEBAR_ZH: Record<string, string> = {
@@ -17,7 +17,7 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Pinned": "已固定",
   "Background agents": "后台代理",
   "+{n} background": "+{n} 后台",
-  "+{n} resting": "+{n} 空闲",
+  "+{n} resting": "+{n} 就绪",
   "Background workspaces": "后台工作区",
   "Helpers": "助手",
   "Helpers of {title}": "{title} 的助手",
@@ -33,17 +33,6 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Loading agents…": "正在加载代理…",
   "Herdr workspaces": "herdr 工作区",
   "No agents running": "没有运行中的代理",
-  "Clear search": "清除搜索",
-  "Nothing is running yet": "还没有任何内容在运行",
-  "Couldn't load the list.": "无法加载列表。",
-  "Retrying…": "正在重试…",
-  "Use + to start a workspace": "使用 + 新建工作区",
-  "No results": "无结果",
-  "You: {text}": "我：{text}",
-  "Turn failed": "出错",
-  "Filter by state": "按状态筛选",
-  "Search agents": "搜索 Agent",
-  "Filter by state: {state}": "按状态筛选：{state}",
   "Expand worktrees of {name}": "展开 {name} 的工作树",
   "Collapse worktrees of {name}": "折叠 {name} 的工作树",
   "Agents: {names}": "代理：{names}",
@@ -51,7 +40,6 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "No workspaces yet": "暂无工作区",
   "Workspace name": "工作区名称",
   "Reorder workspace {name}": "调整工作区 {name} 的顺序",
-  "Drag to reorder · Alt+↑/↓": "拖动以调整顺序 · Alt+↑/↓",
   "Resize sidebar": "调整侧边栏宽度",
   "Resize PCs and Agents": "调整 PC 与代理的高度",
   "More for {title}": "{title} 的更多操作",
@@ -75,8 +63,7 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Close group": "关闭分组",
   "Collapse": "折叠",
   "Expand": "展开",
-  "Working": "运行",
-  "Working, waiting on background work": "运行，等待后台工作",
+  "Working": "工作中",
   "Idle": "就绪",
   "{count} need you": "{count} 个需回应",
   "Agent state unknown": "代理状态未知",
@@ -87,4 +74,5 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Stopped": "已停止",
   "Stop agents it called ({count})": "停止它调用的全部 Agent（{count}）",
   "Some agents it called were not stopped. Try again.": "部分被调用的 Agent 未能停止。请重试。",
+  "Close tab ({n} panes)": "关闭标签页（{n} 个面板）",
 };

@@ -49,7 +49,7 @@ function ownWords(cause: unknown): string {
 }
 
 const SENTENCE: Record<FailureKind, () => string> = {
-  "signed-out": () => t("This browser is not signed in to this PC any more. Pair it again in Settings → Devices and PCs."),
+  "signed-out": () => t("This browser is not signed in to this PC any more. Pair it again in Settings → PCs & devices."),
   gone: () => t("That item no longer exists on the PC. Refresh and try again."),
   changed: () => t("It changed on the PC while you were acting. Check it and try again."),
   slow: () => t("The PC took too long to answer. Try again."),
@@ -69,7 +69,7 @@ const CAUSE: Record<FailureKind, (() => string) | null> = {
 };
 
 const ADVICE: Record<FailureKind, (() => string) | null> = {
-  "signed-out": () => t("Pair it again in Settings → Devices and PCs."),
+  "signed-out": () => t("Pair it again in Settings → PCs & devices."),
   gone: () => t("Refresh and try again."),
   changed: () => t("Check it and try again."),
   slow: null,
@@ -104,6 +104,7 @@ export function machineErrorText(words: string, translateIn: Translate): string 
     ["That PC runs only a bridge this app started, not Ovis of its own. Install Ovis on it, then add it to your account.", t("That PC runs only a bridge this app started, not Ovis of its own. Install Ovis on it, then add it to your account.")],
     ["Ovis is not running on that PC. Install it there, then add it to your account.", t("Ovis is not running on that PC. Install it there, then add it to your account.")],
     ["Adding a Windows PC to your account over SSH is not supported yet. Add it with the number on its Ovis page.", t("Adding a Windows PC to your account over SSH is not supported yet. Add it with the number on its Ovis page.")],
+    ["Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.", t("Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.")],
     ["That PC's Ovis is too old to be added over SSH. Update it there, then try again.", t("That PC's Ovis is too old to be added over SSH. Update it there, then try again.")],
   ];
   return known.reduce((text, [english, local]) => text.replaceAll(english, local), words);

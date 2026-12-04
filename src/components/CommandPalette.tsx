@@ -3,25 +3,25 @@ import type { TelemetryAction } from "../../shared/telemetry.ts";
 import { moveDestinations } from "../lib/layoutTargets.ts";
 import { useAppLayout, MachineContext, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
-import { Bell, Columns2, CornerLeftUp, Folder, FolderInput, FolderOpen, FolderSearch, GitBranch, Globe, History, Inbox, ListFilter, LoaderCircle, Maximize2, MessageSquarePlus, Minimize2, Monitor, PanelLeft, Pencil, Pin, Plus, Puzzle, RefreshCw, Rows2, Settings, SunMoon, SwitchCamera, TextSearch, X } from "lucide-react";
+import { Bell, Columns2, CornerLeftUp, Folder, FolderInput, FolderOpen, FolderSearch, GitBranch, Globe, History, ListFilter, LoaderCircle, Maximize2, MessageSquarePlus, Minimize2, Monitor, PanelLeft, Pencil, Pin, Plus, Puzzle, RefreshCw, Rows2, Settings, SunMoon, SwitchCamera, TextSearch, X } from "lucide-react";
 
 import "./CommandPalette.css";
 
 import type { DirectoryListing, HerdrPane, PluginActions, SessionSnapshot, TabInfo } from "../../shared/protocol.ts";
 import type { Machine } from "../../shared/machines.ts";
 import { ApiError } from "../lib/api.ts";
-import { paneStatus, STATUS_WORD } from "../lib/status.ts";
+import { knownStatus, STATUS_WORD } from "../lib/status.ts";
+import { useSidebarActivity } from "../lib/sidebarActivity.tsx";
 import { zoomMode } from "../lib/layoutMap.ts";
 import type { AppActions, PaneView } from "../lib/actions.ts";
 import { FILTER_KEYS, filterKeyOf, offeredPluginActions, parseQuery, STATUS_FILTERS, statusCounts, type OfferedPluginAction, type PaletteStatusFilter } from "../lib/paletteSearch.ts";
-import { actionAliases, LINK_SETTINGS_PAGES, rankByTitle, requestSettingsPage, settingsPageEntries } from "../lib/paletteSettings.ts";
+import { actionAliases, rankByTitle, requestSettingsPage, settingsPageEntries } from "../lib/paletteSettings.ts";
 import { Ownership, runPluginActionToEnd } from "../lib/pluginRun.ts";
 import { modalOpenBesides, shortcutDisplayKeys, formatKeys, type ShortcutId } from "../lib/shortcuts.ts";
 import { useSettings } from "../lib/settings.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import { OvisMark } from "./OvisMark.tsx";
 import { displayPaneTitle, StatusBadge } from "./Sidebar.tsx";
-import { PAGES } from "./SettingsDialog.tsx";
+import { useSettingsPages } from "./SettingsDialog.tsx";
 import { folderName, taskTitle, unsaidLine } from "../lib/paneName.ts";
 import { agentTabName } from "../lib/sidebarAgents.ts";
 import { autoTabLabel, customTabLabel, tabLabel } from "../lib/tabName.ts";
@@ -59,7 +59,8 @@ interface CommandPaletteProps {
   actions: AppActions;
   /** this device may only watch: the PCs refuse it their checkouts, so no branch is read (#2250) */
   watching?: boolean;
-  inboxMode?: boolean;
+  /** this PC runs herdr-core, so Settings → Agent calls is listed (SettingsDialog useSettingsPages) */
+  agentCalls?: boolean;
 }
 
 interface PaletteAction {
@@ -147,25 +148,26 @@ function ShortcutHint({ shortcutId }: { shortcutId?: ShortcutId }) {
 
 const PALETTE_ACTIONS: Partial<Record<string, TelemetryAction>> = {
   new: "new_workspace", "new-tab": "new_tab", "split-right": "split", "split-down": "split", "split-right-open": "split", "split-down-open": "split",
-  sidebar: "sidebar", "inbox-mode": "inbox", settings: "settings", files: "files",
+  sidebar: "sidebar", settings: "settings", files: "files",
 };
 
-export function countPaletteRow(actions: Pick<AppActions, "counted" | "inboxMode">, id: string): void {
-  const counted = paletteUse(id, actions.inboxMode?.on === true);
+export function countPaletteRow(actions: Pick<AppActions, "counted">, id: string): void {
+  const counted = paletteUse(id);
   if (counted) tally(() => actions.counted?.(counted, "palette"));
 }
 
-export function paletteUse(id: string, inInbox: boolean): TelemetryAction | undefined {
-  return id === "inbox-mode" && inInbox ? undefined : PALETTE_ACTIONS[id];
+export function paletteUse(id: string): TelemetryAction | undefined {
+  return PALETTE_ACTIONS[id];
 }
 
-export function CommandPalette({ open, initialQuery = "", onClose, machines, onSelect, snapshot, online, selectedPaneId, view, actions, watching = false, inboxMode = false }: CommandPaletteProps) {
+export function CommandPalette({ open, initialQuery = "", onClose, machines, onSelect, snapshot, online, selectedPaneId, view, actions, watching = false, agentCalls = false }: CommandPaletteProps) {
   const t = useT();
   const { settings } = useSettings();
   const firstLines = useSyncExternalStore(subscribeTabLabels, shownTabLabels, shownTabLabels);
   const machineId = useMachineId();
   const api = useMachineApi();
   const touch = useMediaQuery("(pointer: coarse)");
+  const settingsPages = useSettingsPages(agentCalls && machineId === "local");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<PaletteStatusFilter>("all");
   const [selection, setSelection] = useState<PaletteSelection>(NO_SELECTION);
@@ -310,13 +312,13 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
 
   const paletteActions = useMemo<PaletteAction[]>(() => [
     { id: "new", label: t("New workspace"), icon: MessageSquarePlus, shortcut: "new-session", run: actions.openNewSession },
-    ...(selectedPaneId !== null && !inboxMode ? [{ id: "new-tab", label: t("New tab"), icon: Plus, shortcut: "new-tab", run: () => actions.openNewTab() }] satisfies PaletteAction[] : []),
+    ...(selectedPaneId !== null ? [{ id: "new-tab", label: t("New tab"), icon: Plus, shortcut: "new-tab", run: () => actions.openNewTab() }] satisfies PaletteAction[] : []),
     ...(worktreeHere ? [
       { id: "new-worktree", label: t("New worktree"), icon: GitBranch, run: () => actions.openWorktree?.("create") },
       { id: "open-worktree", label: t("Open worktree…"), icon: FolderOpen, run: () => actions.openWorktree?.("open") },
     ] satisfies PaletteAction[] : []),
     ...(historyHere ? [{ id: "session-history", label: t("Earlier sessions…"), icon: History, run: () => actions.openSessionHistory() }] satisfies PaletteAction[] : []),
-    ...(selectedPaneId !== null && tabShown && renameOffered && !inboxMode ? [{ id: "rename-tab", label: t("Rename tab"), icon: Pencil, shortcut: "rename-tab", run: actions.renameTab }] satisfies PaletteAction[] : []),
+    ...(selectedPaneId !== null && tabShown && renameOffered ? [{ id: "rename-tab", label: t("Rename tab"), icon: Pencil, shortcut: "rename-tab", run: actions.renameTab }] satisfies PaletteAction[] : []),
     // herdr's prefix+v and prefix+-: the new pane is opened here only when asked, as herdr's --focus
     ...(splitPane ? [
       { id: "split-right", label: t("Split pane right"), icon: Columns2, shortcut: "split-right", run: () => splitPane("right") },
@@ -329,11 +331,8 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
     ...(actions.closeTab && !overDialog ? [{ id: "close-tab", label: t("Close tab"), icon: X, shortcut: "close-tab" as const, run: () => { if (!modalOpenBesides(surface.current)) actions.closeTab?.(); } }] : []),
     { id: "view", label: t(view === "chat" ? "Switch to terminal" : "Switch to chat"), icon: SwitchCamera, shortcut: "toggle-view", run: () => actions.toggleView("palette") },
     ...(actions.searchConversation ? [{ id: "search-conversation", label: t("Search conversation"), icon: TextSearch, run: actions.searchConversation }] : []),
-    ...(inboxMode ? [] : [
-      { id: "sidebar", label: t("Toggle sidebar"), icon: PanelLeft, shortcut: "toggle-sidebar", run: actions.toggleSidebar },
-      { id: "filter-sidebar", label: t("Filter workspaces and agents"), icon: ListFilter, run: actions.openSidebarFilter },
-    ] satisfies PaletteAction[]),
-    ...(actions.inboxMode ? [{ id: "inbox-mode", label: t(actions.inboxMode.on ? "Back to Ovis" : "Open agent inbox"), icon: actions.inboxMode.on ? OvisMark : Inbox, run: actions.inboxMode.go }] satisfies PaletteAction[] : []),
+    { id: "sidebar", label: t("Toggle sidebar"), icon: PanelLeft, shortcut: "toggle-sidebar", run: actions.toggleSidebar },
+    { id: "filter-sidebar", label: t("Filter workspaces and agents"), icon: ListFilter, run: actions.openSidebarFilter },
     { id: "theme", label: t("Toggle theme"), icon: SunMoon, run: actions.toggleTheme },
     { id: "settings", label: t("Settings"), icon: Settings, shortcut: "settings", run: actions.openSettings },
     // a private link's page adds no PC: it opens one session
@@ -343,11 +342,12 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
     ...(online ? [{ id: "browse-folders", label: t("Browse folders"), icon: FolderSearch, keepOpen: true, run: () => browseTo(browseStart ?? home ?? "~") }] : []),
     ...(actions.openLocalPage ? [{ id: "local-page", label: t("Open a page on this PC…"), icon: Globe, keepOpen: true, run: () => { setQuery("localhost:"); setFilter("all"); setSelection(NO_SELECTION); inputRef.current?.focus(); } }] : []),
     { id: "refresh", label: t("Refresh"), icon: RefreshCw, run: actions.refresh },
-  ], [actions, overDialog, surface, splitPane, zoomPane, tabPanes, zoom, view, t, selectedPaneId, inboxMode, tabShown, renameOffered, worktreeHere, historyHere, online, browseTo, browseStart, home]);
+  ], [actions, overDialog, surface, splitPane, zoomPane, tabPanes, zoom, view, t, selectedPaneId, tabShown, renameOffered, worktreeHere, historyHere, online, browseTo, browseStart, home]);
 
   const settingsActions = useMemo(() => {
-    const icons = new Map(PAGES.map(({ id, icon }) => [id, icon]));
-    const entries = settingsPageEntries(t).filter(({ id, section }) => linkMachine() === null || (LINK_SETTINGS_PAGES.has(id) && section !== "openai-key"));
+    const icons = new Map(settingsPages.map(({ id, icon }) => [id, icon]));
+    // a private link's page has no say in the PC's OpenAI key
+    const entries = settingsPageEntries(t).filter(({ id, section }) => icons.has(id) && (linkMachine() === null || section !== "openai-key"));
     const pageLabel = new Map(entries.filter((entry) => entry.section === undefined).map((entry) => [entry.id, entry.label]));
     return entries.map(({ id, section, label, aliases }) => ({ action: {
       id: section === undefined ? `settings-${id}` : `settings-${id}-${section}`,
@@ -356,7 +356,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
       icon: icons.get(id) ?? Settings,
       run: () => { requestSettingsPage({ page: id, section }); actions.openSettings(); },
     } satisfies PaletteAction, aliases }));
-  }, [actions, t]);
+  }, [actions, settingsPages, t]);
   const aliasesByAction = useMemo(() => actionAliases(t), [t]);
   const selectedWorkspace = selectedPane?.workspace_id ?? null;
   const moveActions = useMemo<PaletteAction[]>(() => selectedTab === null || selectedWorkspace === null || tabPanes !== 1 || !moveOffered ? [] : moveDestinations(snapshot?.workspaces ?? [], selectedPane, selectedWorkspace)
@@ -364,10 +364,19 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
       run: () => { void actions.moveTabToWorkspace({ machineId, tabId: selectedTab, workspaceId: entry.workspace_id, notice: true }).catch(() => undefined); } })),
   [actions, moveOffered, machineId, selectedTab, selectedWorkspace, selectedPane, snapshot?.workspaces, t, tabPanes]);
 
-  const allPanes = useMemo(() => machines.flatMap((machine) => machine.state === "connected" ? machine.snapshot?.panes ?? [] : []), [machines]);
   const multiMachine = machines.length > 1;
   const selectedMachineName = machines.find((machine) => machine.id === machineId)?.name;
-  const counts = useMemo(() => statusCounts(allPanes), [allPanes]);
+  const activity = useSidebarActivity();
+  const statusOf = useCallback((id: string, pane: HerdrPane) => knownStatus(activity.status(id, pane)), [activity]);
+  const counts = useMemo(() => {
+    const total = statusCounts([]);
+    for (const machine of machines) {
+      if (machine.state !== "connected") continue;
+      const part = statusCounts(machine.snapshot?.panes ?? [], (pane) => statusOf(machine.id, pane));
+      for (const status of STATUS_FILTERS) total[status] += part[status];
+    }
+    return total;
+  }, [machines, statusOf]);
   const { actionsOnly, text } = parseQuery(query);
 
   // herdr's Goto picker: a row per pane under its workspace; `>` keeps the actions alone (T3 Code's
@@ -404,7 +413,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
       list.push({ id: "local-page", heading: t("Page on this PC"), branch: null, placeNamesWorkspace: false, rows: [{ kind: "action", action: { id: "open-local-page", label: t("Open {address}", { address: `${host}${rest === "/" ? "" : rest}` }), icon: Globe, run: () => openLocalPage(page) } }] });
     }
     if (!actionsOnly) {
-      const panes = rankMachinePanes(text, machines, filter, branches, t);
+      const panes = rankMachinePanes(text, machines, filter, branches, t, statusOf);
       if (text === "" && filter === "all") {
         const recent = recentTargets(panes, recentPaneIds, selectedPaneId === null ? null : { machineId, paneId: selectedPaneId }, RECENT_SHOWN);
         if (recent.length > 0) list.push({ id: "recent", heading: t("Recent"), branch: null, placeNamesWorkspace: true, rows: recent.map((entry) => ({ kind: "pane", ...entry })) });
@@ -423,7 +432,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
       if (offered.length > 0) list.push({ id: "plugins", heading: t("Plugin actions"), machineName: multiMachine ? selectedMachineName : undefined, branch: null, placeNamesWorkspace: false, rows: offered.map((item) => ({ kind: "plugin", offered: item })) });
     }
     return list;
-  }, [actionsOnly, text, filter, machines, multiMachine, selectedMachineName, machineId, branches, recentPaneIds, selectedPaneId, paletteActions, moveActions, aliasesByAction, settingsActions, plugins, t, folder?.directory, folder?.filter, query, browse, home, pins, recentFolders, snapshot, actions]);
+  }, [actionsOnly, text, filter, statusOf, machines, multiMachine, selectedMachineName, machineId, branches, recentPaneIds, selectedPaneId, paletteActions, moveActions, aliasesByAction, settingsActions, plugins, t, folder?.directory, folder?.filter, query, browse, home, pins, recentFolders, snapshot, actions]);
 
   const rows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
   const rowKeys = useMemo(() => sections.flatMap((section) => section.rows.map((row) => rowKey(section.id, row))), [sections]);
@@ -734,7 +743,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
                   <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-pane" aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
                     <span className="palette-mark"><AgentMark agent={pane.agent ?? "shell"} cage={pane.claude_cage === true} /></span>
                     <span className="menu-item-main"><span className="palette-row-title"><span className="palette-row-name">{title}</span>{selected && <span className="palette-selected">{t("Selected")}</span>}</span><span className="palette-row-subtitle">{place}</span></span>
-                    <StatusBadge status={paneStatus(pane)} />
+                    <StatusBadge status={statusOf(row.machineId, pane)} />
                   </button>
                 );
               })}

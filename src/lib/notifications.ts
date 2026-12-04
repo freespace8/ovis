@@ -1,5 +1,5 @@
 import type { AgentStatus } from "../../shared/protocol.ts";
-import { ENDED_NOTIFICATION_BODY, paneNotificationTag, statusNotificationBody } from "../../shared/notify-policy.ts";
+import { ENDED_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY } from "../../shared/notify-policy.ts";
 import { callNative, hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
 
 /**
@@ -54,8 +54,20 @@ export async function refreshNotificationState(): Promise<NotificationState> {
   return hasNativePlugin(PUSH_PLUGIN) ? askApp("checkPermissions") : notificationState();
 }
 
+const grantedListeners = new Set<() => void>();
+
+/** `listener` runs whenever the phone app's notifications were just allowed (alerts turned on): the account's doorbell follows (account/doorbell.ts). */
+export function onNotificationsGranted(listener: () => void): () => void {
+  grantedListeners.add(listener);
+  return () => { grantedListeners.delete(listener); };
+}
+
 export async function requestNotificationPermission(): Promise<NotificationState> {
-  if (hasNativePlugin(PUSH_PLUGIN)) return askApp("requestPermissions");
+  if (hasNativePlugin(PUSH_PLUGIN)) {
+    const answer = await askApp("requestPermissions");
+    if (answer === "granted") for (const listener of grantedListeners) listener();
+    return answer;
+  }
   if (typeof globalThis.Notification === "undefined") return "unsupported";
   const permission = await globalThis.Notification.requestPermission();
   return permission === "granted" ? "granted" : permission === "denied" ? "denied" : "default";
@@ -66,13 +78,13 @@ export async function requestNotificationPermission(): Promise<NotificationState
  * `new Notification()`, and the worker's notificationclick (public/sw.js) selects the
  * pane. The constructor is the fallback for a page without a worker.
  */
-async function show(paneId: string, title: string, body: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
+async function show(paneId: string | null, title: string, body: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
   if (typeof globalThis.Notification === "undefined") return;
   if (globalThis.Notification.permission !== "granted") return;
   if (typeof document !== "undefined" && !document.hidden) return;
-  const tag = paneNotificationTag(paneId, machineId);
+  const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
   const alertId = crypto.randomUUID();
-  const options: NotificationOptions = { body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId }, icon: "/icons/icon-192.png?v=sheep1" };
+  const options: NotificationOptions = { body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId }, icon: "/icons/icon-192.png?v=mono1" };
   try {
     const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
     if (registration?.active) {
@@ -109,7 +121,7 @@ export function pageNotifications(): boolean {
 
 export async function showTestNotification(title: string, body: string): Promise<boolean> {
   if (typeof globalThis.Notification === "undefined" || globalThis.Notification.permission !== "granted") return false;
-  const options: NotificationOptions = { body, tag: "ovis-test", icon: "/icons/icon-192.png?v=sheep1" };
+  const options: NotificationOptions = { body, tag: "ovis-test", icon: "/icons/icon-192.png?v=mono1" };
   try {
     const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
     if (registration?.active) await registration.showNotification(title, options);
@@ -126,4 +138,9 @@ export function showPaneStatusNotification(paneId: string, title: string, status
 
 export function showPaneEndedNotification(paneId: string, title: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
   return show(paneId, title, ENDED_NOTIFICATION_BODY, onClick, machineId, workspaceId);
+}
+
+/** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, named `title` */
+export function showTerminalsLostNotification(title: string, machineId = "local"): Promise<void> {
+  return show(null, title, TERMINALS_LOST_NOTIFICATION_BODY, undefined, machineId);
 }

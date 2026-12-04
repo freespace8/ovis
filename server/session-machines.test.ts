@@ -12,7 +12,13 @@ import { otherSessions } from "./session-bridge.ts";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-const settled = () => new Promise((resolve) => setImmediate(resolve));
+/** polls a condition of the work a sync starts, up to a deadline */
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (const deadline = Date.now() + 5_000; !check();) {
+    if (Date.now() > deadline) throw new Error(`Not reached in time: ${what}`);
+    await Bun.sleep(5);
+  }
+}
 
 async function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "ovis-session-machines-"));
@@ -23,8 +29,8 @@ async function fixture() {
     events.push(`start ${id} ${socket}`);
     return { endpoint: { url: "http://127.0.0.1:1", token: "t" }, exited: new Promise(() => {}), stop: async () => { events.push(`stop ${id}`); } };
   };
-  manager.watchHerdrSessions(async () => [], start, 3_600_000);
-  await settled();
+  // the first read never answers: the test's own syncs are the only ones
+  manager.watchHerdrSessions(() => new Promise(() => {}), start, 3_600_000);
   cleanups.push(() => { manager.stop(); observe.mockRestore(); rmSync(dir, { recursive: true, force: true }); });
   return { manager, events, dir };
 }
@@ -60,7 +66,7 @@ describe("herdr sessions as PCs", () => {
   it("shows each session as a PC of its own, which starts its server and is never saved here", async () => {
     const { manager, events, dir } = await fixture();
     manager.syncSessionMachines([work]);
-    await settled();
+    await until(() => manager.list()[1]?.state === "connected", "the session's machine connects");
     expect(manager.list()[1]).toMatchObject({ id: "session-name-work", name: "work", kind: "session", state: "connected" });
     expect(events).toEqual([`start session-name-work ${work.socket_path}`]);
     expect(() => manager.patch("session-name-work", { name: "x" })).toThrow("another herdr session");
@@ -73,13 +79,12 @@ describe("herdr sessions as PCs", () => {
   it("keeps a session's machine while it runs, starts its server again on a moved socket, and drops it when the session is gone", async () => {
     const { manager, events } = await fixture();
     manager.syncSessionMachines([work, fallback]);
-    await settled();
+    await until(() => events.length === 2, "both sessions' servers start");
     manager.syncSessionMachines([work, fallback]);
-    await settled();
     expect(manager.list().map((machine) => machine.id)).toEqual(["local", "session-name-work", "session-default"]);
     const moved = { ...work, socket_path: "/home/u/xdg/herdr/sessions/work/herdr.sock" };
     manager.syncSessionMachines([moved, fallback]);
-    await settled();
+    await until(() => events.includes(`start session-name-work ${moved.socket_path}`), "the moved session's server starts again");
     manager.syncSessionMachines([fallback]);
     expect(manager.list().map((machine) => machine.id)).toEqual(["local", "session-default"]);
     expect(events).toEqual([
@@ -91,7 +96,7 @@ describe("herdr sessions as PCs", () => {
   it("stops every session's server with the manager", async () => {
     const { manager, events } = await fixture();
     manager.syncSessionMachines([work]);
-    await settled();
+    await until(() => events.length === 1, "the session's server starts");
     manager.stop();
     expect(events).toContain("stop session-name-work");
   });

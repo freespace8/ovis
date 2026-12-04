@@ -1,20 +1,14 @@
 /**
- * The image addon keeps a picture's id in its cells and a new addon
- * numbers from 1 again: one loaded anew drew its first picture into the cells an old picture 1 had
- * left.
+ * Pictures in the terminal: libghostty draws iTerm2 and sixel pictures the browser converts to Kitty ones, the setting
+ * takes them away and brings them back only where they are printed again (an old picture's cells draw nothing).
  * Demo fixtures only: no herdr, hc or user state.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import panes from "../site/demo/fixtures/panes.json";
-import { buildDemoApp } from "./demo-build.ts";
-import { chromePath } from "./chrome-path.ts";
+import { withDemoBrowser } from "./demo-browser.ts";
 import { openSettingsFolds } from "./settings-page.ts";
 import { shownRows } from "./shown-rows.ts";
-import { serveDemo } from "./demo-server.ts";
 import { squarePng } from "./terminal-demo-pictures.ts";
 
 interface ImagesFixture { print(data: string): void }
@@ -150,105 +144,86 @@ const setPictures = async (page: Page, on: boolean) => {
   await settled(page);
 };
 
-const app = mkdtempSync(join(tmpdir(), "terminal-images-demo-"));
-try {
-  await buildDemoApp(app);
-  const index = join(app, "index.html");
-  writeFileSync(index, readFileSync(index, "utf8").replace(/<script type="module"/, () => `<script src="./demo-transport.js"></script>\n<script>(${installImagesFixture.toString()})()</script>\n<script type="module"`));
-  const prefix = "/herdr-web-ui/demo/app/";
-  const server = serveDemo(app, { prefix });
-  try {
-    const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
-    try {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
-      await context.addInitScript(() => {
-        localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
-        localStorage.setItem("ovis:terminal-pictures", "true");
-        localStorage.setItem("ovis:ghostty-only", "off");
-      });
-      const page = await context.newPage();
-      page.setDefaultTimeout(10000);
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      const addonLoaded = page.waitForResponse((response) => /addon-image-[^/]*\.js$/.test(new URL(response.url()).pathname));
-      await page.goto(`http://127.0.0.1:${server.port}${prefix}?pane=${encodeURIComponent(panes.shell)}&view=terminal`);
-      await page.locator(".pane-frame.is-current .xterm").waitFor();
-      await addonLoaded;
-      await settled(page);
+await withDemoBrowser({ tempPrefix: "terminal-images-demo-", afterTransport: `\n<script>(${installImagesFixture.toString()})()</script>` }, async ({ newContext, baseUrl }) => {
+  const context = await newContext({ viewport: { width: 1280, height: 900 } });
+  // a PC on herdr-core: only there does Terminal offer the switch these steps turn off and on
+  await context.addInitScript(() => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
+    localStorage.setItem("ovis:terminal-pictures", "true");
+    window.imagesConfig = { core: true };
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal`);
+  await page.locator(".pane-frame.is-current .pane-terminal[data-renderer=ghostty]").waitFor();
+  await settled(page);
 
-      // Force xterm's addon for its reset and stale-cell checks. The shared-parser mode hands
-      // over at the first picture. Use a PNG for the sample pixel, independent of sixel startup.
-      await print(page, `\x1b[H\x1b[2J\x1bPq\x1b\\${RED}`, "RED-PRINTED");
-      assert.equal(await page.locator(".pane-frame.is-current [data-renderer=ghostty]").count(), 0, "sixel hands the pane to xterm");
-      assert.deepEqual(await pixel(page, 4, 4), [255, 0, 0], "the picture is drawn where it is printed");
+  // A PNG for the sample pixel, independent of sixel startup
+  await print(page, `\x1b[H\x1b[2J\x1bPq\x1b\\${RED}`, "RED-PRINTED");
+  assert.deepEqual(await pixel(page, 4, 4), [255, 0, 0], "the picture is drawn where it is printed");
 
-      await setPictures(page, false);
-      assert.equal(await pixel(page, 4, 4), null, "off: the pictures go");
-      await print(page, `\x1b[12;1H${BLUE}`, "BLUE-WHILE-OFF");
-      assert.equal(await pixel(page, 4, 4), null, "off: a picture printed meanwhile is not drawn");
+  await setPictures(page, false);
+  assert.equal(await pixel(page, 4, 4), null, "off: the pictures go");
+  await print(page, `\x1b[12;1H${BLUE}`, "BLUE-WHILE-OFF");
+  assert.equal(await pixel(page, 4, 4), null, "off: a picture printed meanwhile is not drawn");
 
-      await setPictures(page, true);
-      await print(page, `\x1b[20;1H${BLUE}`, "BLUE-PRINTED");
-      const below = await page.evaluate(() => {
-        const layer = document.querySelector<HTMLCanvasElement>(".pane-frame.is-current canvas.xterm-image-layer")!;
-        const data = layer.getContext("2d")!.getImageData(0, 0, layer.width, layer.height).data;
-        let first = -1;
-        for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) { first = Math.floor((i - 3) / 4 / layer.width); break; }
-        return { first, height: layer.height };
-      });
-      assert.ok(below.first > 0, `on again: the new picture is drawn lower down, where it was printed (${JSON.stringify(below)})`);
-      assert.equal(await pixel(page, 4, 4), null, "on again: the cells the first picture left draw nothing, not the new picture");
-      const held = await page.evaluate(() => (document.querySelector(".pane-frame.is-current .xterm") as HTMLElement & { imageAt?: (col: number, row: number) => number[] | null }).imageAt?.(0, 0));
-      assert.notEqual(held, undefined, "the demo build's probe answers");
-      assert.equal(held, null, `on again: the top left cell holds no picture (${JSON.stringify(held)})`);
+  await setPictures(page, true);
+  await print(page, `\x1b[20;1H${BLUE}`, "BLUE-PRINTED");
+  const below = await page.evaluate(() => {
+    const layer = document.querySelector(".pane-frame.is-current .ghostty-layer")!;
+    const tops = [...layer.querySelectorAll<HTMLCanvasElement>("canvas.ghostty-image")].map((canvas) => canvas.getBoundingClientRect().top - layer.getBoundingClientRect().top);
+    return { first: tops.length ? Math.min(...tops) : -1, pictures: tops.length };
+  });
+  assert.ok(below.first > 0, `on again: the new picture is drawn lower down, where it was printed (${JSON.stringify(below)})`);
+  assert.deepEqual(await pixel(page, 4, below.first + 4), [0, 0, 255], "on again: the new picture is drawn where it was printed");
+  assert.equal(await pixel(page, 4, 4), null, "on again: the cells the first picture left draw nothing, not the new picture");
 
-      // imgcat's multipart form and chafa's TIFF without a size, which the addon takes neither of by itself (#3147)
-      await print(page, `\x1b[H\x1b[2J${multipart([0, 255, 0])}`, "IMGCAT-PRINTED");
-      assert.deepEqual(await pixel(page, 4, 4), [0, 255, 0], "imgcat's multipart picture is drawn");
-      await print(page, `\x1b[H\x1b[2J${chafaTiff([255, 0, 255])}`, "CHAFA-PRINTED");
-      assert.deepEqual(await pixel(page, 4, 4), [255, 0, 255], "chafa's TIFF picture is drawn");
-      // 1700 x 1700 RGBA: about 15 million base64 characters, past the 10,000,000 xterm holds for a string handler (#3154)
-      await print(page, `\x1b[H\x1b[2J${chafaTiff([0, 255, 255], 1700)}`, "CHAFA-LARGE-PRINTED");
-      assert.deepEqual(await pixel(page, 4, 4), [0, 255, 255], "a TIFF past xterm's string handler cap is drawn");
-      assert.deepEqual(errors, [], "no page errors");
-      console.log("PASS pictures: drawn, gone while off, and on again only where printed; imgcat's multipart and chafa's TIFF drawn too, also past 10M characters");
-      await context.close();
+  // imgcat's multipart form and chafa's TIFF without a size, which the addon takes neither of by itself (#3147)
+  await print(page, `\x1b[H\x1b[2J${multipart([0, 255, 0])}`, "IMGCAT-PRINTED");
+  assert.deepEqual(await pixel(page, 4, 4), [0, 255, 0], "imgcat's multipart picture is drawn");
+  await print(page, `\x1b[H\x1b[2J${chafaTiff([255, 0, 255])}`, "CHAFA-PRINTED");
+  assert.deepEqual(await pixel(page, 4, 4), [255, 0, 255], "chafa's TIFF picture is drawn");
+  // 1700 x 1700 RGBA: about 15 million base64 characters, past the 10,000,000 xterm holds for a string handler (#3154)
+  await print(page, `\x1b[H\x1b[2J${chafaTiff([0, 255, 255], 1700)}`, "CHAFA-LARGE-PRINTED");
+  assert.deepEqual(await pixel(page, 4, 4), [0, 255, 255], "a TIFF past xterm's string handler cap is drawn");
+  assert.deepEqual(errors, [], "no page errors");
+  console.log("PASS pictures: drawn, gone while off, and on again only where printed; imgcat's multipart and chafa's TIFF drawn too, also past 10M characters");
+  await context.close();
 
-      for (const core of [true, false]) {
-        const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
-        await fresh.addInitScript((config) => {
-          localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
-          window.imagesConfig = config;
-        }, { core, first: `\x1b[H\x1b[2J${RED}FIRST-PRINTED\r\n` });
-        const page = await fresh.newPage();
-        page.setDefaultTimeout(10000);
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        await page.goto(`http://127.0.0.1:${server.port}${prefix}?pane=${encodeURIComponent(panes.shell)}&view=terminal`);
-        await page.locator(shownRows(".pane-frame.is-current"), { hasText: "FIRST-PRINTED" }).waitFor();
-        await settled(page);
-        if (core) {
-          assert.deepEqual(await pixel(page, 4, 4), [255, 0, 0], "herdr-core, nothing stored: the picture in the first output is drawn");
-          await print(page, `\x1b[H\x1b[2J${BLUE}`, "CORE-BLUE-PRINTED");
-          assert.deepEqual(await pixel(page, 4, 4), [0, 0, 255], "herdr-core, nothing stored: a later picture is drawn");
-        } else {
-          assert.equal(await pixel(page, 4, 4), null, "herdr, nothing stored: the first output draws no picture");
-          await print(page, `\x1b[H\x1b[2J${BLUE}`, "HERDR-BLUE-PRINTED");
-          assert.equal(await pixel(page, 4, 4), null, "herdr, nothing stored: a later picture is not drawn");
-        }
-        const toggle = await picturesSwitch(page);
-        assert.equal(await toggle.getAttribute("aria-checked"), String(core), `nothing stored: the switch shows what the ${core ? "herdr-core" : "herdr"} terminal does`);
-        await closeSettings(page);
-        assert.deepEqual(errors, [], "no page errors");
-        await fresh.close();
-      }
-      console.log("PASS pictures with nothing stored: herdr-core draws them, the first output's included, and shows the switch on; herdr draws none and shows it off");
-    } finally {
-      await browser.close();
+  for (const core of [true, false]) {
+    const fresh = await newContext({ viewport: { width: 1280, height: 900 } });
+    await fresh.addInitScript((config) => {
+      localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false }));
+      window.imagesConfig = config;
+    }, { core, first: `\x1b[H\x1b[2J${RED}FIRST-PRINTED\r\n` });
+    const page = await fresh.newPage();
+    page.setDefaultTimeout(10000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal`);
+    await page.locator(shownRows(".pane-frame.is-current"), { hasText: "FIRST-PRINTED" }).waitFor();
+    await settled(page);
+    if (core) {
+      assert.deepEqual(await pixel(page, 4, 4), [255, 0, 0], "herdr-core, nothing stored: the picture in the first output is drawn");
+      await print(page, `\x1b[H\x1b[2J${BLUE}`, "CORE-BLUE-PRINTED");
+      assert.deepEqual(await pixel(page, 4, 4), [0, 0, 255], "herdr-core, nothing stored: a later picture is drawn");
+    } else {
+      assert.equal(await pixel(page, 4, 4), null, "herdr, nothing stored: the first output draws no picture");
+      await print(page, `\x1b[H\x1b[2J${BLUE}`, "HERDR-BLUE-PRINTED");
+      assert.equal(await pixel(page, 4, 4), null, "herdr, nothing stored: a later picture is not drawn");
     }
-  } finally {
-    server.stop(true);
+    const toggle = await picturesSwitch(page);
+    if (core) assert.equal(await toggle.getAttribute("aria-checked"), "true", "nothing stored: the switch shows what the herdr-core terminal does");
+    else {
+      // herdr's TUI passes no picture on, so Terminal offers no switch for them: counted once the fold's other row is drawn
+      await page.getByRole("switch", { name: "Clipboard from a pane", exact: true }).waitFor();
+      assert.equal(await toggle.count(), 0, "nothing stored: the herdr terminal offers no picture switch");
+    }
+    await closeSettings(page);
+    assert.deepEqual(errors, [], "no page errors");
+    await fresh.close();
   }
-} finally {
-  rmSync(app, { recursive: true, force: true });
-}
+  console.log("PASS pictures with nothing stored: herdr-core draws them, the first output's included, and shows the switch on; herdr draws none and offers no switch");
+});

@@ -2,8 +2,15 @@
 
 On Linux, Chat reads Copilot CLI's native `events.jsonl`: user and assistant text,
 tool activity, recorded model/effort, recorded `ask_user` choices and Autopilot completion
-summaries. Reading Chat makes no model calls. Live questions and approvals stay in Terminal;
-the bridge never sends guessed selection keys. macOS and Windows use Terminal.
+summaries. Reading Chat makes no model calls. When a live single-choice question matches the
+foreground session's pending `ask_user` call, Chat lets you choose a named option.
+Use Terminal for **Other**: an empty editor and the typed words `Type your answer...` can
+look identical. Chat neither pastes into that editor nor submits it. Multi-field forms
+and approvals are not handled by this question card.
+Answer in Terminal if Chat cannot confirm the foreground terminal process and its session
+generation from the UI-server connection or the process's lifecycle log. A hook, session
+marker, or parent-to-child handoff can identify history without authorizing answer keys.
+macOS and Windows use Terminal.
 This reader supports existing panes; it does not add Copilot to the launch picker.
 
 ## Setup and session identity
@@ -35,8 +42,11 @@ Resume the intended session in the CLI to establish fresh foreground evidence.
 
 When you start Copilot yourself with `--ui-server`, Chat follows the session that Copilot's
 local API names as its foreground session, through foreground switches. It reads that API only
-when the listener is bound to loopback and belongs to the pane's own process. It sends only
-`connect` and `session.getForeground`. Ovis never adds `--ui-server` to a launch.
+when the listener is bound to loopback and belongs to the pane's own process. Chat uses only
+`connect` and `session.getForeground`. For the sidebar, Ovis also asks `session.metadata.isProcessing`
+about that foreground session. If the read fails or the foreground changes during it, Herdr's
+status stands. Activity alone never marks a turn finished or releases a queued message.
+Ovis never adds `--ui-server` to a launch.
 
 This API reader accepts UI-server protocol 3 (Copilot CLI 1.0.105 to 1.0.112) and protocol 4
 (1.0.113 and later, checked with the 1.0.113 and 1.0.114 releases): the

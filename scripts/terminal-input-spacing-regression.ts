@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Browser } from "playwright-core";
 import { workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
 import { chromePath } from "./chrome-path.ts";
+import { KEY_BAR_FULL_ITEMS } from "../src/lib/keyBar.ts";
 
 type KeyboardQA = Window & { keyboardQA: (height: number | null) => void };
 
@@ -23,13 +24,15 @@ export async function checkTerminalInputSpacing(browser: Browser, origin: string
     ]) {
       const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "en-US" });
       try {
-        await context.addInitScript(() => {
+        // Basic's bar across the screen's width, whose own padding holds the home indicator's room
+        await context.addInitScript((items) => {
           localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: "line" }));
+          localStorage.setItem("ovis:key-bar", JSON.stringify({ items, custom: null, history: true, controls: true }));
           const viewport = window.visualViewport!;
           let height: number | null = null;
           Object.defineProperty(viewport, "height", { get: () => height ?? window.innerHeight });
           (window as unknown as KeyboardQA).keyboardQA = (value) => { height = value; viewport.dispatchEvent(new Event("resize")); };
-        });
+        }, KEY_BAR_FULL_ITEMS);
         const page = await context.newPage();
         if (size.inset > 0) {
           const cdp = await context.newCDPSession(page);
@@ -58,8 +61,8 @@ export async function checkTerminalInputSpacing(browser: Browser, origin: string
             // Chromium's hit test reaches up to a pixel past a box's top edge but not its bottom, so a
             // 42px expander fails below. A key scrolled out of the bar's view cannot be hit, so only
             // the ones in view are tried
-            // the row's own box, not the bar's: a key scrolled under the pinned More keys toggle beside the
-            // row cannot be hit either (on the narrowest screens the whole bar scrolls, KeyBar.css)
+            // the row's own box, not the bar's: a key scrolled out of the row cannot be hit either (on the
+            // narrowest screens the whole bar scrolls, KeyBar.css)
             const scroller = key.closest<HTMLElement>(".key-bar-row");
             const clip = scroller && getComputedStyle(scroller).display !== "contents" ? scroller.getBoundingClientRect() : bar;
             const inView = x > clip.left + 1 && x < Math.min(clip.right, window.innerWidth) - 1;

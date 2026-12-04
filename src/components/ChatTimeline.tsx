@@ -3,7 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import { ChatRowMemoryContext, chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
-import { dropPendingListScroll, listEndPadded } from "../lib/followScroll.ts";
+import { layoutScroll } from "../lib/layoutScroll.ts";
+import { dropPendingListScroll, listEndPadded, unpaddedScrollHeight } from "../lib/followScroll.ts";
 import { chatSelectionClipboardPayload } from "../lib/markdownClipboard.ts";
 import { usePageVisible } from "../lib/visibility.ts";
 // ChatTimeline.css is imported by ChatView: the frame and the loading state need it before this chunk
@@ -188,8 +189,10 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
 
   // The list measures inside a ResizeObserver callback and draws its new total in the microtask React
   // queues for it; this follow runs in a microtask queued after that one, once per batch of measurements,
-  // and puts the view at the end: the scroller's, or the list's measured one while the list pads
-  // the transcript to hold rows in place (listEndPadded). The list's own scroll to the end lands a frame later or more: on a slow device the
+  // and puts the view at the end: the farther of the list's measured one and the scroller's, less the room
+  // the list pads the transcript with to hold rows in place (listEndPadded). The list measures its header and
+  // footer later than its rows, and no item size change reports them: its length alone can stop short of
+  // a header that grew (Earlier messages) and the view is left there once the padding goes. The list's own scroll to the end lands a frame later or more: on a slow device the
   // next change comes first, and the reader never catches up (#2624, #2647). A scroll the chat has
   // not heard yet (its event comes later in the frame) is read first, as that event would read it:
   // a reader who left the end is not pulled back.
@@ -222,9 +225,9 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
         if (!following.current || manualLayout.current || selecting.current) return;
       }
       const measured = list.getState().contentLength;
-      const end = Math.max(0, (listEndPadded(node) ? measured : Math.max(measured, node.scrollHeight)) - node.clientHeight);
+      const end = Math.max(0, Math.max(measured, unpaddedScrollHeight(node)) - node.clientHeight);
       if (Math.abs(node.scrollTop - end) <= 1) return;
-      node.scrollTop = end;
+      layoutScroll(node, () => { node.scrollTop = end; });
       heardTop.current = node.scrollTop;
       onFollowed(node.scrollTop);
     });
@@ -292,7 +295,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       room.current ??= content.style.minHeight;
       content.style.minHeight = `${content.offsetHeight + Math.ceil(short)}px`;
     }
-    node.scrollTop = target;
+    layoutScroll(node, () => { node.scrollTop = target; });
     // The view lands on whole pixels: the words' place stays where it was aimed, so what the rounding
     // leaves adds up with the next move instead of being taken as their place. A view that could not
     // go as far (at its top) leaves them where it stopped.
@@ -374,7 +377,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       if (selecting.current) { keep(); return; }
       if (!grew || node === null || !following.current || manualLayout.current) return;
       dropPendingListScroll(listRef.current);
-      node.scrollTop = node.scrollHeight;
+      layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     });
     observer.observe(box);
     return () => observer.disconnect();
@@ -399,7 +402,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     className="chat-view chat-view-virtual"
     contentContainerClassName="chat-transcript chat-transcript-virtual"
     role="log"
-    aria-live="polite"
+    aria-live="off"
     aria-label={label}
     data-conversation-source={source}
     data-chat-virtual=""
@@ -418,7 +421,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     ListHeaderComponent={<div className="chat-virtual-header">{header}</div>}
     ListFooterComponent={<div ref={footerRef} className="chat-virtual-footer">{footer}</div>}
     onScroll={() => heard()}
-    onLoad={() => { if (following.current) listRef.current?.scrollToEnd({ animated: false }); }}
+    onLoad={() => { if (following.current) listRef.current?.scrollToEnd({ animated: false, layoutScroll: true }); }}
     onItemSizeChanged={() => {
       if (selecting.current) keepMeasured();
       else if (following.current && !manualLayout.current) followMeasured("measure");

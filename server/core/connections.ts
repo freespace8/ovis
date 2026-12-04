@@ -10,6 +10,7 @@ import type { PendingInputs } from "../pending-input.ts";
 import { PaneWatch, type PaneWatchOptions } from "../watch.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../shared/telemetry.ts";
 import type { Machine, MachineEvent } from "../../shared/machines.ts";
+import type { LiveEnd } from "../browser-host/live.ts";
 
 export interface SocketData {
   /** Only the connection server grants this document; remote terminal relays do not. */
@@ -25,6 +26,8 @@ export interface SocketData {
    * bridge token stands behind it, so it ends when the pairing gate closes (admit) */
   open?: boolean;
   relay?: MachineRelay;
+  /** a socket that only watches a tab of a PC's own browser (server/browser-host/live.ts), no terminal */
+  browserLive?: LiveEnd;
   bridge?: boolean;
   /** A managed machine's own bearer can correlate submissions; it grants no bridge-only API access. */
   managedReceipts?: boolean;
@@ -37,7 +40,7 @@ export interface SocketData {
   untilLock?: (close: () => void) => () => void;
   connectionId: string;
   /** A fresh claim per attach lifetime; deleting it invalidates queued terminal keys. */
-  attached: Map<string, { keepSize: boolean; receiptResumeId?: string }>;
+  attached: Map<string, { keepSize: boolean; visibleCards?: boolean; receiptResumeId?: string; fitGrid?: { cols: number; rows: number; drives: boolean } }>;
   conversationInterests: Set<string>;
   conversationWatches: Set<string>;
   promptWatches: Set<string>;
@@ -419,5 +422,14 @@ export function createConnections({ clients, present, pending, devices, detachCl
     }
   }
 
-  return { mayType, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end };
+  /** Only a foreground Chat can answer. Background transcript and prompt subscriptions cannot. */
+  function chatConnected(paneId: string): boolean {
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN && mayType(client) && client.data.conversationInterests.has(paneId)
+        && client.data.attached.get(paneId)?.visibleCards === true) return true;
+    }
+    return false;
+  }
+
+  return { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end };
 }

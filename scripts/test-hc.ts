@@ -167,11 +167,13 @@ export function signalChildGroup(child: { pid: number; exitCode: number | null; 
 export interface TestCore {
   env: Record<string, string>;
   pids: number[];
+  /** the folder the core was made in (coreFolder), when it has one: its environment must stay under it */
+  readonly root?: string;
 }
 
 /** What stopTestCores did, per core in the order given, and what it found left. */
 export interface StopResult {
-  /** `hc server stop`'s exit code, or null when no core was there to stop (no recorded pid alive, no socket) */
+  /** `hc server stop`'s exit code, or null when no core was there to stop (no recorded pid alive, no socket); none for a core left unstopped behind an unproven pid */
   stopped: (number | null)[];
   /** pids alive after the stop and the wait, proven to be the core's (provenCore), then killed: a test asserts this is empty, so a leak fails it */
   killed: number[];
@@ -233,7 +235,7 @@ function statusPids(out: string): number[] {
 }
 
 /** a core that runs for sure: every pid recorded for it alive and its socket there (status anywhere else could start one) */
-const surelyRuns = (core: TestCore) => core.pids.length > 0 && core.pids.every(pidAlive) && existsSync(core.env["HC_SOCKET"]!);
+const surelyRuns = (pids: number[], socket: string) => pids.length > 0 && pids.every(pidAlive) && existsSync(socket);
 
 /** until `done()` holds or `waitMs` passed: hc's core and holder are daemons, whose exit no event announces */
 async function settle(done: () => boolean, waitMs: number): Promise<void> {
@@ -250,27 +252,36 @@ async function settle(done: () => boolean, waitMs: number): Promise<void> {
  * no event. Whatever of a core outlives `waitMs` is killed by its recorded pid, and gone, before the
  * next core is stopped, so it cannot start that one again; it is named in `killed`, but only once
  * provenCore shows the pid is still that core's. Any other pid alive is named in `unproven` and left
- * alone (a pid that no status of this helper named is never proven: record pids with corePids).
+ * alone (a pid that no status of this helper named is never proven: record pids with corePids). As an
+ * unproven pid may still be that core, which could start the next again, no later core is stopped
+ * then: those get no entry in `stopped`, and their sockets are named in `socketsLeft`.
  * Delete a core's folder only after this: a late hc child would otherwise run whatever hc PATH finds.
- * Throws before any hc command when an environment is not isolated.
+ * Throws before any hc command when an environment is not isolated (under the core's root, when it names one). Each
+ * environment is read once, at the call: a change made to it during the stop reaches no hc command.
  */
 export async function stopTestCores(bin: string, cores: TestCore[], waitMs = STOP_WAIT_MS): Promise<StopResult> {
-  for (const core of cores) refuseUnlessIsolated(core.env);
+  const envs = cores.map((core) => {
+    const env = { ...core.env };
+    refuseUnlessIsolated(env, core.root);
+    return env;
+  });
   const stopped: (number | null)[] = [];
   const killed: number[] = [];
   const unproven: number[] = [];
-  for (const core of cores) {
-    const socket = core.env["HC_SOCKET"]!;
+  for (const [at, core] of cores.entries()) {
+    const env = envs[at]!;
+    const socket = env["HC_SOCKET"]!;
     // a status that fails keeps the pids recorded so far
-    if (surelyRuns(core)) core.pids = [...new Set([...core.pids, ...(await corePids(bin, core.env).catch(() => []))])];
+    if (surelyRuns(core.pids, socket)) core.pids = [...new Set([...core.pids, ...(await corePids(bin, env).catch(() => []))])];
     if (!core.pids.some(pidAlive) && !existsSync(socket)) {
       stopped.push(null);
       continue;
     }
-    stopped.push(await Bun.spawn([bin, "server", "stop"], { env: core.env, stdout: "ignore", stderr: "ignore", timeout: STOP_WAIT_MS, killSignal: "SIGKILL" }).exited);
+    stopped.push(await Bun.spawn([bin, "server", "stop"], { env, stdout: "ignore", stderr: "ignore", timeout: STOP_WAIT_MS, killSignal: "SIGKILL" }).exited);
     await settle(() => !core.pids.some(pidAlive) && !existsSync(socket), waitMs);
     // what of this core outlived the wait goes before the next core is stopped: while it ran, it could dial that one and start it again
     const ended: number[] = [];
+    const unprovenBefore = unproven.length;
     for (const pid of core.pids.filter(pidAlive)) {
       if (!provenCore(pid, socket)) {
         unproven.push(pid);
@@ -285,8 +296,9 @@ export async function stopTestCores(bin: string, cores: TestCore[], waitMs = STO
     }
     killed.push(...ended);
     await settle(() => !ended.some(pidAlive), waitMs);
+    if (unproven.length > unprovenBefore) break;
   }
-  return { stopped, killed, unproven, socketsLeft: cores.map((core) => core.env["HC_SOCKET"]!).filter((socket) => existsSync(socket)) };
+  return { stopped, killed, unproven, socketsLeft: envs.map((env) => env["HC_SOCKET"]!).filter((socket) => existsSync(socket)) };
 }
 
 /** What an IsolatedCore's stop found: whether anything had to be killed, and what is left. */

@@ -11,14 +11,12 @@
     "scripts/agents-sign-in-demo-regression.ts",
     "scripts/agy-chat-browser-qa.ts",
     "scripts/alert-sound-regression.ts",
-    "scripts/bench-file-access.ts",
     "scripts/browser-evidence.test.ts",
     "scripts/build-cache.test.ts",
     "scripts/chat-greeting-demo-regression.ts",
     "scripts/chat-history-browser-qa.ts",
     "scripts/chat-history-fixture.tsx",
     "scripts/chat-request-details-demo-regression.ts",
-    "scripts/chat-unanswered-send-qa.ts",
     "scripts/check.test.ts",
     "scripts/ci-runner-route.test.ts",
     "scripts/composer-draft-demo-regression.ts",
@@ -46,7 +44,6 @@
     "scripts/held-rows-demo-regression.ts",
     "scripts/herdr-profiles-browser-qa.ts",
     "scripts/install-binary.test.ts",
-    "scripts/install-node-fallback.test.ts",
     "scripts/key-bar-customization-demo-regression.ts",
     "scripts/keyboard-viewport-demo-regression.ts",
     "scripts/keyboard-viewport-regression.ts",
@@ -125,7 +122,6 @@
     "scripts/ui-terminal-regression.ts",
     "scripts/usage-regression.ts",
     "scripts/web-panel-mobile-regression.ts",
-    "scripts/with-bun.test.ts",
-    "scripts/xterm-composition.test.ts"
+    "scripts/with-bun.test.ts"
   ]
 }

@@ -20,7 +20,8 @@ import { loadSettings, useSettings } from "../lib/settings.ts";
 import { assignAgentGroup, folderAgentGroup, rememberFolderAgentGroup } from "../lib/namedAgentGroups.ts";
 import { sidebarPinKey } from "../lib/sidebarPins.ts";
 import { learnTabLabel } from "../lib/tabLabels.ts";
-import { launchCapabilities, launchDefaults, modelSuggestions } from "../lib/agentLaunchMode.ts";
+import { launchCapabilities, launchDefaults, modelSuggestions, savedPermission, withPermission } from "../lib/agentLaunchMode.ts";
+import { permissionOptions } from "./AgentsSettings.tsx";
 import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
 import { createRequest, dialogLaunch, firstMessageOutcome, startNewSession } from "../lib/newSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
@@ -116,7 +117,6 @@ export function clearNewSessionDrafts(): void {
 
 /** how long the fields rest before the address follows them: Safari refuses a burst of history writes */
 const DRAFT_MS = 400;
-const RECENT_FOLDERS_SHOWN = 8;
 
 function directoryBasename(value: string): string {
   const trimmed = value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -175,7 +175,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const openings = useRef(0);
   const agentReads = useRef(latestRead());
   const [recentFolders, setRecentFolders] = useState(() => recentDirectories.read(machineId));
-  const shownFolders = recentFolders.filter((path) => !passingFolder(path, worktrees)).slice(0, RECENT_FOLDERS_SHOWN);
+  const shownFolders = recentFolders.filter((path) => !passingFolder(path, worktrees));
   const firstFieldRef = useRef<HTMLButtonElement>(null);
   const promptField = useRef<HTMLTextAreaElement>(null);
   // one Start at a time, whatever the fields' disabled state has rendered yet: a double tap sends one create
@@ -298,6 +298,11 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   useEffect(() => () => readingAgain.current(), []);
   useEffect(() => { readingAgain.current(); }, [open]);
 
+  // this launch's permission mode: the agent's saved default until one is picked here, for this launch only
+  const [permission, setPermission] = useState<string | null>(null);
+  useEffect(() => { setPermission(null); }, [open, agentKind]);
+  const modes = withPermission(settings, agentKind, permission);
+  const permissions = permissionOptions(agentKind, t);
   const defaults = launchDefaults(agentKind, settings);
   useEffect(() => {
     if (!open) return;
@@ -311,7 +316,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   const pendingLabel = selectedAgent ? t("Starting {agent}… up to 60s", { agent: selectedAgent.label }) : t("Starting shell…");
   const fieldsDisabled = pending || refreshing || createdPaneId !== null;
   const can = launchCapabilities(agentKind);
-  const launched = dialogLaunch({ agent: agentKind, model, effort, ultracode, prompt }, settings);
+  const launched = dialogLaunch({ agent: agentKind, model, effort, ultracode, prompt }, modes);
   const fault = "fault" in launched ? launched.fault : null;
   const launch = "fault" in launched ? null : launched;
   const suggestions = modelSuggestions(agentKind);
@@ -416,7 +421,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
       }
       const outcome = firstMessageOutcome(request, result);
       if (outcome.kind === "not_queued") {
-        composerDrafts.set(`ovis:composer-draft:${paneStorageId(machineId, result.pane_id)}`, request.first_message!);
+        composerDrafts.set(`ovis:composer-draft:${paneStorageId(machineId, result.pane_id)}`, request.first_message!, "replace");
         writeNewSessionDraft(draftKey, null);
         setPending(false);
         setError({
@@ -551,6 +556,13 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
               {groupNames.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
             <span className="field-hint">{t("Where the Agents list shows it")}</span>
+          </div>}
+          {permissions !== null && <div className="field">
+            <label className="field-label" htmlFor="new-session-permission">{t("Permissions")}</label>
+            <select id="new-session-permission" className="select" value={savedPermission(modes, agentKind)} disabled={fieldsDisabled} onChange={(event) => setPermission(event.target.value)}>
+              {permissions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+            <span className="field-hint">{t("This launch only")}</span>
           </div>}
           {(can.model || can.efforts.length > 0) && <div className="new-session-launch">
             {can.model && <div className="field">

@@ -14,14 +14,15 @@
  */
 
 import { createHash } from "node:crypto";
-import { constants, type Dirent } from "node:fs";
-import { lstat, open, readFile, readdir, readlink, stat } from "node:fs/promises";
+import { constants, existsSync, type Dirent } from "node:fs";
+import { lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "./codex.ts";
 import { darwinStartTime, sysctlCall } from "./darwin-process.ts";
 import { recentProcessTable } from "./gjc-runtime.ts";
 import { processAlive, processStartUpperBoundAsync } from "./process-start.ts";
+import { psEnvironmentLine } from "./process-env.ts";
 import { jobProcessesBelow, type JobProcess } from "./foreground-job.ts";
 import { descendantProcesses, type ProcessRow } from "./windows-processes.ts";
 import { userHome } from "./user-home.ts";
@@ -34,9 +35,13 @@ function isClaudeExecutable(text = ""): boolean {
   return /(?:^|[\\/])claude(?:\.exe)?$/.test(/\\|\.exe$/i.test(text) ? text.toLowerCase() : text);
 }
 
+const isNodeExecutable = (path = "") => /(?:^|[\\/])node(?:\.exe)?$/i.test(path);
+const isClaudeCliScript = (path = "") => /(?:^|[\\/])node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]cli\.js$/.test(path);
+
 export function isClaudeProcess(entry: { name?: string; argv0?: string; argv?: readonly string[] }): boolean {
   // macOS keeps the executable name "node" for npm installs; the process title is argv0.
   if (isClaudeExecutable(entry.name) || isClaudeExecutable(entry.argv0) || isClaudeExecutable(entry.argv?.[0])) return true;
+  if (isNodeExecutable(entry.argv?.[0]) && isClaudeCliScript(entry.argv?.[1])) return true;
   // the native build runs under its version as the name and titles itself "Claude": both its
   // argv0 and its argv[0] say so, which one field alone does not prove
   return /^\d+\.\d+\.\d+$/.test(entry.name ?? "") && entry.argv0 === "Claude" && entry.argv?.[0] === "Claude";
@@ -304,18 +309,23 @@ async function overrideSource(value: string): Promise<ClaudeSource> {
   return dir === null ? { state: "unreadable" } : { state: "override", dir };
 }
 
-/** A Linux process's environment as /proc/<pid>/environ holds it, read in full, as a source. */
-async function environSource(environ: string): Promise<SourceRead> {
+/**
+ * A Linux process's environment as /proc/<pid>/environ holds it, read in full, as a source. A relative CLAUDE_CONFIG_DIR
+ * is the folder Claude reaches from its working folder (`cwd`, Claude's own): without one it names no store.
+ */
+async function environSource(environ: string, cwd: string | null = null): Promise<SourceRead> {
   const entries = environ.split("\0").filter((entry) => entry !== "");
   // an environment read empty is a process gone or not ours to read, not one without the variable
   if (entries.length === 0) return { source: { state: "unreadable" }, legacy: null };
-  const named = entries.filter((entry) => entry.startsWith("CLAUDE_CONFIG_DIR=")).map((entry) => entry.slice(18));
+  const named = entries.filter((entry) => entry.startsWith("CLAUDE_CONFIG_DIR=")).map((entry) => entry.slice(18))
+    .map((dir) => dir === "" || isAbsolute(dir) || cwd === null ? dir : join(cwd, dir));
   const legacy = await namedDirectory(named[0] || null);
   if (named.length > 1) return { source: { state: "unreadable" }, legacy };
-  if (named.length === 1) return { source: await overrideSource(named[0]!), legacy };
+  const override = named[0];
+  if (override !== undefined && override !== "") return { source: await overrideSource(override), legacy };
   const homes = entries.flatMap((entry) => entry.startsWith("HOME=") ? [entry.slice(5)] : []);
   const home = homes.length === 1 && isAbsolute(homes[0]!) ? homes[0] : undefined;
-  return { source: { state: "absent" }, legacy, home };
+  return { source: override === "" ? { state: "override", dir: "" } : { state: "absent" }, legacy, home };
 }
 
 async function readClaudeSource(pid: number, home: string, platform: string, table: () => Promise<ProcessRow[]>): Promise<SourceRead> {
@@ -327,17 +337,11 @@ async function readClaudeSource(pid: number, home: string, platform: string, tab
       const implicit = claudeStoreKey(owner, null) === claudeStoreKey(join(home, ".claude"), null);
       return { source: implicit ? { state: "store", dir: owner } : { state: "override", dir: owner }, legacy: await namedDirectory(owner) };
     }
-    if (platform === "linux") return await environSource(await readFile(`/proc/${pid}/environ`, "utf8"));
+    if (platform === "linux") return await environSource(await readFile(`/proc/${pid}/environ`, "utf8"), await readlink(`/proc/${pid}/cwd`).catch(() => null));
     if (platform === "darwin") {
       const environ = darwinProcess.environment(pid);
       const read = environ === null ? unreadable : await environSource(environ);
-      const child = Bun.spawn(["/bin/ps", "-E", "-ww", "-p", String(pid), "-o", "command="], { stdout: "pipe", stderr: "ignore" });
-      const timer = setTimeout(() => child.kill(), 3000);
-      let text: string;
-      try {
-        text = await new Response(child.stdout).text();
-        await child.exited;
-      } finally { clearTimeout(timer); }
+      const text = (await psEnvironmentLine(pid)) ?? "";
       return { ...read, legacy: await namedDirectory(configDirInPsLine(text)) };
     }
     return unreadable;
@@ -505,7 +509,7 @@ export async function processClaudeConfigDir(
     const paneHome = normalize(read.home ?? home);
     const store = join(paneHome, ".claude");
     try {
-      if (await trustedClaudeHomeAncestors(paneHome) && await ownedClaudeDirectory(paneHome) && await ownedClaudeDirectory(store)) return store;
+      if (await trustedClaudeHomeAncestors(paneHome) && await ownedClaudeDirectory(paneHome) && await ownedClaudeStore(store)) return store;
     } catch { /* an unverified pane store falls back to the server's configured store */ }
     return defaultClaudeConfigDir(home);
   }
@@ -516,34 +520,46 @@ export async function processClaudeConfigDir(
  * The store of a Claude the pane's processes cannot show (#3931): a sandbox wrapper such as
  * `bwrap --new-session` runs it in a session of its own, outside the pane's job. herdr's agent hint,
  * HERDR_AGENT=claude, marks the foreground processes the wrapper put in front of it, and their
- * CLAUDE_CONFIG_DIR is the store they hand Claude, read as a Claude process's own (Linux only). Only
- * the whole foreground job counts, so `processes` is herdr's list, never herdr-core's leader alone. Null
- * when none carries the hint or it names the default store; AmbiguousClaudeStore when they name more than
- * one, or a live one cannot be read, which may carry the hint and another store: a guess could be another
- * account's store.
+ * CLAUDE_CONFIG_DIR is the store they hand Claude, read as a Claude process's own (Linux only).
+ * Check the kernel's executable path before discounting a hint: `exec -a claude` changes argv[0],
+ * not the executable or the script it runs. For Node, also check its script. Only the whole
+ * foreground job counts, not herdr-core's leader alone.
+ * An unreadable live process may carry the hint and another store. Refuse to guess if we found
+ * any hinted wrapper, or if the caller already expected a wrapper in the job.
  */
-export async function hintedClaudeConfigDir(processes: readonly { pid?: number | null }[], proc = "/proc"): Promise<string | null> {
+export async function hintedClaudeSource(processes: readonly { pid?: number | null }[], { proc = "/proc", requireReadable = true } = {}): Promise<(SourceRead & { pids: readonly number[] }) | null> {
   if (process.platform !== "linux") return null;
   const reads: { pid: number; read: SourceRead }[] = [];
   let unread: number | null = null;
   for (const { pid } of processes) {
     if (typeof pid !== "number") continue;
+    const processDir = join(proc, String(pid));
     let environ = "";
-    try { environ = await readFile(join(proc, String(pid), "environ"), "utf8"); } catch { /* read as empty */ }
+    try { environ = await readFile(join(processDir, "environ"), "utf8"); } catch { /* read as empty */ }
     // read empty: gone, or not ours to read, which may hide the hint and another store
     if (environ === "") {
       if (processAlive(pid)) unread ??= pid;
       continue;
     }
     if (!environ.split("\0").includes("HERDR_AGENT=claude")) continue;
+    const executable = (await readlink(join(processDir, "exe")).catch(() => "")).replace(/ \(deleted\)$/, "");
+    if (isClaudeExecutable(executable) || /\/claude\/versions\/\d+\.\d+\.\d+$/.test(executable)) continue;
+    if (isNodeExecutable(executable)) {
+      const [, script] = (await readFile(join(processDir, "cmdline"), "utf8").catch(() => "")).split("\0");
+      if (isClaudeCliScript(script)) continue;
+    }
     reads.push({ pid, read: await environSource(environ) });
   }
-  if (unread !== null) throw new AmbiguousClaudeStore(unread);
+  if (unread !== null && (requireReadable || reads.length > 0)) throw new AmbiguousClaudeStore(unread);
   const first = reads[0];
   if (first === undefined) return null;
   const differs = reads.find(({ read }) => read.source.state === "unreadable" || JSON.stringify(read) !== JSON.stringify(first.read));
   if (differs !== undefined) throw new AmbiguousClaudeStore(differs.pid);
-  return first.read.legacy;
+  return { ...first.read, pids: reads.map(({ pid }) => pid) };
+}
+
+export async function hintedClaudeConfigDir(processes: readonly { pid?: number | null }[], proc = "/proc"): Promise<string | null> {
+  return (await hintedClaudeSource(processes, { proc }))?.legacy ?? null;
 }
 
 /** Only an absent path is a miss: an unreadable store is an error to report, not an empty one. */
@@ -562,6 +578,13 @@ async function ownedClaudeDirectory(path: string): Promise<boolean> {
   return info.isDirectory() && ownUid(info.uid);
 }
 
+/** The store root may be the user's own link to their own directory, kept in dotfiles (#4866). */
+async function ownedClaudeStore(path: string): Promise<boolean> {
+  const info = await lstat(path);
+  if (!info.isSymbolicLink()) return info.isDirectory() && ownUid(info.uid);
+  return ownUid(info.uid) && await ownedClaudeDirectory(await realpath(path));
+}
+
 async function trustedClaudeHomeAncestors(home: string): Promise<boolean> {
   const ancestors: string[] = [];
   for (let dir = dirname(home); ; dir = dirname(dir)) {
@@ -576,12 +599,12 @@ async function trustedClaudeHomeAncestors(home: string): Promise<boolean> {
 }
 
 async function ownedClaudeFile(path: string): Promise<boolean> {
-  // Inspect the implicit store and each directory beneath it without following links.
+  // Inspect the implicit store and each directory beneath it without following links below the root.
   const parents: string[] = [];
   for (let parent = dirname(path); dirname(parent) !== parent; parent = dirname(parent)) {
     parents.push(parent);
     if (basename(parent) !== ".claude") continue;
-    for (const dir of parents.reverse()) if (!await ownedClaudeDirectory(dir)) return false;
+    for (const dir of parents.reverse()) if (!await (dir === parent ? ownedClaudeStore : ownedClaudeDirectory)(dir)) return false;
     break;
   }
   const info = await lstat(path);
@@ -785,6 +808,24 @@ export async function claudeProcessSession(
   table: () => Promise<ProcessRow[]> = recentProcessTable,
   unreadable: "none" | "throw" = "none",
 ): Promise<string | null> {
+  return (await claudeProcessRecord(home, pid, configDir, platform, table, unreadable))?.sessionId ?? null;
+}
+
+/**
+ * What a Claude process's PID record says of it (claudeProcessSession): its session, and what it waits on, where it
+ * says so. Claude Code 2.1.330 writes `status` (idle, busy or waiting) and, while waiting, `waitingFor`: `permission
+ * prompt` for an approval, `input needed` for a question, `dialog open` for any other dialog (its rewind list, `/model`,
+ * `/add-dir`'s confirmation), the same as `claude agents --json` reads from it (measured in an isolated config).
+ */
+async function claudeProcessRecord(
+  home: string,
+  pid: number,
+  configDir = join(home, ".claude"),
+  platform: string = process.platform,
+  table: () => Promise<ProcessRow[]> = recentProcessTable,
+  unreadable: "none" | "throw" = "none",
+  kind: "interactive" | "bg" = "interactive",
+): Promise<{ sessionId: string; waitingFor: string | null; jobId: string | null } | null> {
   if ((platform !== "linux" && platform !== "darwin" && platform !== "win32") || !Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
     const path = join(configDir, "sessions", `${pid}.json`);
@@ -799,7 +840,7 @@ export async function claudeProcessSession(
     const record: unknown = JSON.parse(text);
     if (record === null || typeof record !== "object" ||
       !("pid" in record) || record.pid !== pid ||
-      !("kind" in record) || record.kind !== "interactive" ||
+      !("kind" in record) || record.kind !== kind ||
       !("sessionId" in record) || typeof record.sessionId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.sessionId) ||
       !("procStart" in record) || typeof record.procStart !== "string") return null;
@@ -812,7 +853,8 @@ export async function claudeProcessSession(
       const started = fileTimeMs(record.procStart);
       if (started === null || (await table()).find((row) => row.pid === pid)?.started !== started) return null;
     } else if (await darwinProcessStart(pid) !== record.procStart.replace(/\s+/g, " ").trim()) return null;
-    return record.sessionId;
+    const waiting = "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null;
+    return { sessionId: record.sessionId, waitingFor: waiting, jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null };
   } catch (error) {
     if (error instanceof UnreadableClaudeRecord) throw error;
     // A closed process, absent/older native store or a torn write gives no identity.
@@ -844,6 +886,26 @@ async function readSmallFile(path: string, max: number): Promise<string | null> 
       if (length === bytes.length) return null;
     }
     return bytes.subarray(0, length).toString("utf8");
+  } finally { await file.close(); }
+}
+
+/** The last `max` bytes of a Claude record, read as readSmallFile reads one. */
+async function readClaudeFileTail(path: string, max: number): Promise<string> {
+  if (!await ownedClaudeFile(path)) throw Object.assign(new Error("Unverified Claude record"), { code: "EACCES" });
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || !ownUid(info.uid)) throw Object.assign(new Error("Unverified Claude record"), { code: "EACCES" });
+    const start = Math.max(0, info.size - max);
+    const bytes = Buffer.alloc(info.size - start);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, start + length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    // from the file's start, its first line is whole: a blank line ahead keeps it a line the caller reads
+    return `${start === 0 ? "\n" : ""}${bytes.subarray(0, length).toString("utf8")}`;
   } finally { await file.close(); }
 }
 
@@ -944,6 +1006,55 @@ function firstOperand(args: readonly string[]): number {
     at = optionEnd(args, at);
   }
   return -1;
+}
+
+/** Options that pick the session, or what its first turn starts with: the resume names the session instead. */
+const CLAUDE_SESSION_OPTIONS = new Set([
+  "-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--resume-session-at", "--resume-drops-turn",
+  "--from-pr", "--prefill", "--prefill-b64", "--reply-on-resume",
+]);
+/** Options under which Claude runs no conversation of the terminal's own that `--resume` could open again as it was. */
+const CLAUDE_NOT_RESUMED = new Set([
+  ...CLAUDE_NOT_WITH_VERB, "--no-session-persistence", "-w", "--worktree", "--teleport", "--cloud", "--remote",
+  "--init-only", "--maintenance", "--attach-serve", "--exec", "--sdk-url", "--handle-uri",
+]);
+const CLAUDE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The command that brings a running interactive Claude back on `session`: its program and options as it runs (its model,
+ * permission mode, the `--settings` its launch gave it), without the ones that picked its session, then `--resume
+ * <session>` (https://code.claude.com/docs/en/cli-reference). A prompt after `--` was its first message, sent once. Its
+ * program by name where it runs as a file whose path could change (a versioned native build, its "Claude" title), as
+ * Ovis starts it. A `--settings` or `--mcp-config` file gone since (one an earlier run of Ovis wrote) goes too: Claude
+ * would not start without it. Null for a Claude that runs a subcommand, prints, works in the background or keeps no
+ * session, and for arguments read any other way.
+ */
+export function claudeResumeArgv(argv: readonly string[], session: string, exists: (path: string) => boolean = existsSync): string[] | null {
+  const program = argv[0];
+  if (program === undefined || !CLAUDE_SESSION_ID.test(session)) return null;
+  const script = isNodeExecutable(program) && isClaudeCliScript(argv[1]);
+  const named = script ? argv.slice(0, 2) : [program === "claude" || (isAbsolute(program) && basename(program) === "claude") ? program : "claude"];
+  const args = argv.slice(script ? 2 : 1);
+  const kept: string[] = [];
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at]!;
+    if (arg === "--") break;
+    if (!optionLike(arg) || /^-[A-Za-z]{2,}$/.test(arg)) return null;
+    const name = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+    if (CLAUDE_NOT_RESUMED.has(name) || name === "--routine") return null;
+    // a value read as another option: an empty one the process table dropped (hc's argv keeps no empty word)
+    if (CLAUDE_VALUE_OPTIONS.has(name) && !arg.includes("=") && optionLike(args[at + 1] ?? "")) return null;
+    const end = arg.includes("=") ? at : optionEnd(args, at);
+    if (CLAUDE_SESSION_OPTIONS.has(name)) { at = end; continue; }
+    let option = args.slice(at, end + 1);
+    if (name === "--settings" || name === "--mcp-config") {
+      const values = (arg.includes("=") ? [arg.slice(name.length + 1)] : option.slice(1)).filter((value) => !isAbsolute(value) || exists(value));
+      option = values.length === 0 ? [] : arg.includes("=") ? option : [name, ...values];
+    }
+    kept.push(...option);
+    at = end;
+  }
+  return [...named, ...kept, "--resume", session.toLowerCase()];
 }
 
 function optionBeforeVerb(option: string): boolean {
@@ -1165,16 +1276,23 @@ async function inBackgroundSession(pid: number, platform: string): Promise<boole
 export async function claudeAttachSession(
   configDir: string, pid: number, argv: readonly string[] | null | undefined, platform: string = process.platform,
 ): Promise<{ session: string | null } | null> {
+  const attach = await attachClientJob(configDir, pid, argv, platform);
+  return attach === null ? null : { session: attach.job === null ? null : await claudeJobSession(configDir, attach.job) };
+}
+
+/** The job a `claude attach` client opened (claudeAttachedJob), null when none can be told; null for any other Claude. */
+async function attachClientJob(
+  configDir: string, pid: number, argv: readonly string[] | null | undefined, platform: string = process.platform,
+): Promise<{ job: string | null } | null> {
   const attach = claudeAttachArgs(argv);
   if (attach === null) return null;
   if (attach.behindOptions) {
     const background = await inBackgroundSession(pid, platform);
     if (background === true) return null;
     // maybe an attach client: neither its job nor a session an earlier Claude in the pane reported
-    if (background === null) return { session: null };
+    if (background === null) return { job: null };
   }
-  const job = await claudeAttachedJob(configDir, pid, attach);
-  return { session: job === null ? null : await claudeJobSession(configDir, job) };
+  return { job: await claudeAttachedJob(configDir, pid, attach) };
 }
 
 /**
@@ -1198,6 +1316,97 @@ export async function claudeForegroundSession(
     return await claudeProcessSession(home, only.pid, dir);
   } catch {
     // two stores claim the process, or one cannot be read: no session to pin
+    return null;
+  }
+}
+
+const HISTORY_TAIL_BYTES = 256 * 1024;
+const PASTE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+const TRANSCRIPT_TAIL_BYTES = 1024 * 1024;
+
+/**
+ * Whether Claude Code's input box, holding only `box`, one folded paste (`[Pasted text #2 +12 lines]`), is `sent`,
+ * the chat's own message, put back by Claude after the turn it began was stopped (#3563). The words of the box are
+ * no proof: anyone's paste of as many lines reads the same. Claude's own records are: the last prompt the pane's
+ * session wrote to `history.jsonl` is that one paste holding exactly `sent` (inline, or in `paste-cache/<hash>.txt`
+ * when long), and Claude puts a stopped prompt's paste back under the next number with the same line count, while
+ * any paste after it takes a later one (both measured on 2.1.330). A turn that went on is no stop: the paste a person
+ * makes after its answer takes that same next number, so the session's transcript must hold no reply after its last
+ * prompt, as when Claude dropped the turn before answering. Anything else, or a record that cannot be read: false.
+ */
+export async function claudeRestoredPaste(
+  processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null; cwd?: string | null }[],
+  box: string, sent: string, home = userHome(),
+): Promise<boolean> {
+  const shown = /^\[Pastedtext#(\d+)((?:\+\d+lines?)?)\]$/.exec(box.replace(/^❯/, "").replace(/\s+/g, ""));
+  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  if (shown === null || claude.length !== 1) return false;
+  const number = Number(shown[1]) - 1;
+  const only = claude[0]!;
+  try {
+    const dir = await processClaudeConfigDir(only.pid, only.argv ?? [only.argv0 ?? only.name ?? ""], home) || defaultClaudeConfigDir(home);
+    const session = await claudeProcessSession(home, only.pid, dir);
+    if (session === null) return false;
+    const lines = (await readClaudeFileTail(join(dir, "history.jsonl"), HISTORY_TAIL_BYTES)).split("\n");
+    let last: Record<string, unknown> | undefined;
+    // the first line of the tail may be cut: it is never read as a prompt
+    for (let index = lines.length - 1; index > 0 && last === undefined; index--) {
+      try {
+        const entry: unknown = JSON.parse(lines[index]!);
+        if (entry !== null && typeof entry === "object" && "sessionId" in entry && entry.sessionId === session) last = entry as Record<string, unknown>;
+      } catch { /* a line being written, or no prompt */ }
+    }
+    if (typeof last?.display !== "string" || last.display.replace(/\s+/g, "") !== `[Pastedtext#${number}${shown[2]}]`) return false;
+    const pastes = last.pastedContents !== null && typeof last.pastedContents === "object" ? Object.values(last.pastedContents) : [];
+    const paste: unknown = pastes.length === 1 ? pastes[0] : null;
+    if (paste === null || typeof paste !== "object" || !("id" in paste) || paste.id !== number || !("type" in paste) || paste.type !== "text") return false;
+    const content = "content" in paste && typeof paste.content === "string" ? paste.content
+      : "contentHash" in paste && typeof paste.contentHash === "string" && /^[0-9a-f]{8,128}$/.test(paste.contentHash)
+        ? await readSmallFile(join(dir, "paste-cache", `${paste.contentHash}.txt`), PASTE_CACHE_MAX_BYTES) : null;
+    const lf = (text: string): string => text.replace(/\r\n?/g, "\n");
+    // Claude keeps a paste with each tab as four spaces
+    if (content === null || lf(content) !== lf(sent).replace(/\t/g, "    ")) return false;
+    const transcript = await claudeTranscriptFile(home, session, [only.cwd], dir);
+    if (transcript === null) return false;
+    const records = (await readClaudeFileTail(transcript, TRANSCRIPT_TAIL_BYTES)).split("\n");
+    for (let index = records.length - 1; index > 0; index--) {
+      let entry: unknown;
+      // a record being written may be the reply: only a blank line is passed over
+      try { entry = JSON.parse(records[index]!); } catch { if (records[index]!.trim() === "") continue; return false; }
+      if (entry === null || typeof entry !== "object" || !("type" in entry)) continue;
+      if (entry.type === "assistant") return false;
+      if (entry.type === "user" && "origin" in entry && entry.origin !== null && typeof entry.origin === "object" && "kind" in entry.origin && entry.origin.kind === "human") return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the pane's one Claude process says in its PID record it waits on in its terminal (claudeProcessRecord), or null:
+ * none said, no single Claude process, or a record that cannot be trusted. A `claude attach` client keeps no record: the
+ * background worker that runs its job does, with `kind: "bg"` and that job's `jobId` (Claude Code 2.1.330 writes them, and
+ * matches a job's worker by them); only one live worker of the job counts.
+ */
+export async function claudeForegroundWaiting(
+  processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }[],
+  home = userHome(),
+): Promise<string | null> {
+  const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
+  if (claude.length !== 1) return null;
+  const only = claude[0]!;
+  try {
+    const dir = await processClaudeConfigDir(only.pid, only.argv ?? [only.argv0 ?? only.name ?? ""], home) || defaultClaudeConfigDir(home);
+    // as claudeForegroundSession tells them: `attach` behind options in a background session's own Claude is no client
+    const attach = await attachClientJob(dir, only.pid, only.argv);
+    if (attach === null) return (await claudeProcessRecord(home, only.pid, dir))?.waitingFor ?? null;
+    if (attach.job === null) return null;
+    const pids = (await readdir(join(dir, "sessions"))).flatMap((name) => /^[1-9]\d*\.json$/.test(name) ? [Number(name.slice(0, -5))] : []);
+    const records = await Promise.all(pids.map((pid) => claudeProcessRecord(home, pid, dir, process.platform, recentProcessTable, "none", "bg")));
+    const workers = records.filter((record) => record?.jobId === attach.job);
+    return workers.length === 1 ? workers[0]!.waitingFor : null;
+  } catch {
     return null;
   }
 }

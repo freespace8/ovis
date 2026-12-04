@@ -43,7 +43,7 @@ export function accountRowsFor(stateDir: string, serverId: () => string | null, 
         if (open !== null) {
           open.store.clear("identity_reset");
         }
-        open = { serverId: id, store: new AccountDeviceStore(stateDir, id, ports, (rows) => { schedule(rows); ports.rowsWritten?.(); }) };
+        open = { serverId: id, store: new AccountDeviceStore(stateDir, id, ports, schedule) };
       } finally { switching = false; }
       schedule(open.store.rows());
     }
@@ -54,6 +54,7 @@ export function accountRowsFor(stateDir: string, serverId: () => string | null, 
     stop: () => { stopped = true; cancel?.(); },
     blocked: () => store()?.blocked() ?? null,
     missing: () => store()?.missing() ?? true,
+    account: () => store()?.account() ?? null,
     rows: () => store()?.rows() ?? [],
     row: (id) => store()?.row(id) ?? null,
     rename: (id, label) => store()?.rename(id, label) ?? null,
@@ -63,6 +64,8 @@ export function accountRowsFor(stateDir: string, serverId: () => string | null, 
     pruneDenied: (evidence, legacyRevoke) => { store()?.pruneDenied(evidence, legacyRevoke); },
     removeRows: (ids, reason, close) => { store()?.removeRows(ids, reason, close); },
     itsMe: (id, sayer) => store()?.itsMe(id, sayer) ?? false,
+    allowListed: (key, request, by) => store()?.allowListed(key, request, by) ?? false,
+    renewListedApproval: (key, request) => store()?.renewListedApproval(key, request),
     seen: (id) => { store()?.seen(id); },
     readmission: (id) => store()?.readmission(id),
   } satisfies AccountRowSource & { store(): AccountDeviceStore | null; stop(): void };

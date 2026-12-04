@@ -9,36 +9,25 @@
  *   on auth.openai.com and its one-time code, then the account it signed in.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import panes from "../site/demo/fixtures/panes.json";
-import { buildDemoApp } from "./demo-build.ts";
-import { chromePath } from "./chrome-path.ts";
+import { withDemoBrowser } from "./demo-browser.ts";
 import { sheetEntryLeft } from "./sheets-settled.ts";
-import { serveDemo } from "./demo-server.ts";
 
-const app = mkdtempSync(join(tmpdir(), "ovis-agents-sign-in-"));
 const evidence = process.env["UI_EVIDENCE_DIR"] ? join(process.env["UI_EVIDENCE_DIR"], "agents-sign-in") : null;
 if (evidence) mkdirSync(evidence, { recursive: true });
 const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity)).map((animation) => animation.finished.catch(() => undefined))).then(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
 
-let server: ReturnType<typeof Bun.serve> | undefined;
-let browser: Browser | undefined;
-try {
-  await buildDemoApp(app);
-  const index = join(app, "index.html");
-  writeFileSync(index, readFileSync(index, "utf8").replace(/<script type="module"/, () => `<script src="./demo-transport.js"></script>\n    <script type="module"`));
-  server = serveDemo(app, { prefix: "/app/" });
-  const root = `http://127.0.0.1:${server.port}/app/?pane=${encodeURIComponent(panes.api)}&demo_sign_in=1`;
-  browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
+await withDemoBrowser({ tempPrefix: "ovis-agents-sign-in-", prefix: "/app/" }, async ({ newContext, baseUrl }) => {
+  const root = `${baseUrl}?pane=${encodeURIComponent(panes.api)}&demo_sign_in=1`;
   for (const width of [1280, 390] as const) {
     for (const theme of ["dark", "light"] as const) {
       const at = `${width}-${theme}`;
-      const context = await browser.newContext(width === 390
-        ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "en-US", colorScheme: theme }
-        : { viewport: { width: 1280, height: 800 }, locale: "en-US", colorScheme: theme });
+      const context = await newContext(width === 390
+        ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, colorScheme: theme }
+        : { viewport: { width: 1280, height: 800 }, colorScheme: theme });
       await context.addInitScript((value) => { localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: value, showUsage: true })); }, theme);
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
@@ -50,11 +39,13 @@ try {
         await page.screenshot({ path: join(evidence, `${name}-${at}.png`) });
       };
       const press = (locator: ReturnType<Page["locator"]>) => width === 390 ? locator.tap() : locator.click();
+      // a wide page lists the agents beside the chosen one's details, where its actions are; a phone opens each under its row
+      const agentOf = (id: string) => page.locator(`.agents-item[data-agent='${id}'], .agents-detail-panel[data-agent='${id}']`);
       try {
         await page.goto(`${root}&settings=agents`);
-        const claude = page.locator(".agents-item[data-agent='claude']");
+        const claude = agentOf("claude").first();
         await claude.waitFor();
-        const signIn = claude.getByRole("button", { name: "Sign in to Claude Code", exact: true });
+        const signIn = agentOf("claude").getByRole("button", { name: "Sign in to Claude Code", exact: true });
         await signIn.waitFor();
         await press(signIn);
         const dialog = page.getByRole("dialog", { name: "Sign in to Claude Code", exact: true });
@@ -79,8 +70,8 @@ try {
         await dialog.waitFor({ state: "detached" });
         console.log(`PASS Claude Code signs in from its Agents row: its page on claude.com, the pasted code, the account named (${at})`);
 
-        const codex = page.locator(".agents-item[data-agent='codex']");
-        await press(codex.locator(".agents-toggle"));
+        const codex = agentOf("codex");
+        await press(page.locator(".agents-item[data-agent='codex'] .agents-toggle"));
         await press(codex.getByRole("button", { name: "Add account", exact: true }));
         const add = page.locator(".usage-account-dialog").first();
         await press(add.getByRole("button", { name: /^On this PC/ }));
@@ -100,8 +91,8 @@ try {
         // the dialog that just closed steps off its history entry first: a page load asked for before that is dropped
         await sheetEntryLeft(page);
         await page.goto(`${root}&demo_usage=refused&settings=agents`);
-        const expired = page.locator(".agents-item[data-agent='claude']");
-        const renew = expired.getByRole("button", { name: /^Sign in again/ });
+        // the row's own Sign in again (a wide page also lists it on the account under the details)
+        const renew = agentOf("claude").getByRole("button", { name: /^Sign in again/ }).first();
         await renew.waitFor();
         await press(renew);
         const renewing = page.getByRole("dialog", { name: "Sign in to Claude Code", exact: true });
@@ -109,7 +100,7 @@ try {
         await renewBox.waitFor();
         await press(renewBox);
         await press(renewing.locator(".usage-sign-in-host"));
-        assert.equal(await expired.locator(".agents-toggle").getAttribute("aria-expanded"), "false", `a click in the dialog leaves its row shut ${at}`);
+        if (width === 390) assert.equal(await page.locator(".agents-item[data-agent='claude'] .agents-toggle").getAttribute("aria-expanded"), "false", `a click in the dialog leaves its row shut ${at}`);
         await renewBox.fill("demo-code#demo-state");
         await press(renewing.getByRole("button", { name: "Send code", exact: true }));
         await renewing.getByRole("status").filter({ hasText: /^(Signed in as me@example\.test\.|The sign-in finished\.)$/ }).waitFor();
@@ -131,7 +122,7 @@ try {
             return passing(input, init);
           };
         });
-        await press(page.locator(".agents-item[data-agent='claude']").getByRole("button", { name: "Sign in to Claude Code", exact: true }));
+        await press(agentOf("claude").getByRole("button", { name: "Sign in to Claude Code", exact: true }));
         const closing = page.getByRole("dialog", { name: "Sign in to Claude Code", exact: true });
         await closing.getByLabel("Paste the code the page shows", { exact: true }).waitFor();
         await page.keyboard.press("Escape");
@@ -146,7 +137,7 @@ try {
         await sheetEntryLeft(page);
         await page.goto(`${root}&settings=agents`);
         await page.locator(".agents-item").first().waitFor();
-        await press(page.getByRole("button", { name: "Open setup guide", exact: true }));
+        await press(page.getByRole("button", { name: "Setup guide", exact: true }));
         const guide = page.getByRole("dialog", { name: "Set up Ovis", exact: true });
         await guide.waitFor();
         const guideSignIn = guide.getByRole("button", { name: "Sign in to Claude Code", exact: true });
@@ -167,9 +158,4 @@ try {
       }
     }
   }
-} finally {
-  await browser?.close();
-  server?.stop(true);
-  rmSync(app, { recursive: true, force: true });
-  console.log("CLEANUP browser closed, loopback demo server stopped, demo app removed");
-}
+});

@@ -10,16 +10,16 @@ export const ENTRIES = {
   serve: "server/index.ts",
   managed: "server/managed.ts",
   supervisor: "server/supervisor.ts",
+  "launch-plan": "server/launch-plan.ts",
   remote: "server/remote-entry.ts",
   machine: "server/herdr-core/machine-entry.ts",
   session: "server/session-entry.ts",
   plugin: "scripts/plugin.ts",
   askpass: "server/ssh-askpass.ts",
   "windows-launch": "server/windows-launch.ts",
-  "browser-mcp": "server/browser-mcp.ts",
+  "browser-cdp": "server/browser-cdp.ts",
   "agent-mcp": "server/agent-tools/mcp.ts",
   "approval-hook": "server/approvals/relay.ts",
-  tui: "tui/main.ts",
 } as const;
 
 export type EntryName = keyof typeof ENTRIES;

@@ -1,6 +1,8 @@
-import type { AgentStatus, PaneInfo } from "./herdr-api.generated.ts";
-import { paneStorageId } from "./machines.ts";
+import type { AgentStatus, PaneInfo, TabInfo } from "./herdr-api.generated.ts";
+import { MAX_LABEL_CHARS } from "./labels.ts";
+import { HC_OTHER_WORKSPACE_ID, paneStorageId } from "./machines.ts";
 import { shortPathTitle, stripPaneChrome } from "./pane-title.ts";
+import { customTabLabel } from "./tab-name.ts";
 
 export function shouldNotifyStatus(previous: AgentStatus | undefined, next: AgentStatus): boolean {
   if (previous === undefined) return false;
@@ -22,6 +24,27 @@ export function pushPaneTitle(pane: Parameters<typeof paneTitle>[0] & Pick<PaneI
   return pane.label?.trim() || shortPathTitle(stripPaneChrome(paneTitle(pane), pane.agent, true)) || pane.pane_id;
 }
 
+/**
+ * The name the window (tab) holding a pane was given, or null while herdr names it by its place in
+ * its workspace's row: an alert that names no window leaves two sessions of one project sending the same one.
+ * herdr-core's "Other terminals" hold one terminal per tab, named after it (or its address): no window of its own.
+ * A name longer than Ovis lets a tab have (herdr takes any) is cut there, to keep a push within its size.
+ */
+export function paneWindowName(pane: Pick<PaneInfo, "tab_id" | "workspace_id">, tabs: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[]): string | null {
+  if (pane.workspace_id === HC_OTHER_WORKSPACE_ID) return null;
+  const row = tabs.filter((tab) => tab.workspace_id === pane.workspace_id);
+  const place = row.findIndex((tab) => tab.tab_id === pane.tab_id);
+  const name = place === -1 ? null : customTabLabel(row[place]!, place + 1);
+  const chars = name === null ? [] : [...name];
+  return chars.length > MAX_LABEL_CHARS ? `${chars.slice(0, MAX_LABEL_CHARS - 1).join("")}…` : name;
+}
+
+/** A pane's name in an alert, with the window's own name when it has one: "distark_config · ovis". */
+export function withWindowName(name: string, window: string | null): string {
+  const own = name.trim();
+  return window === null || window === own ? own : `${own} · ${window}`;
+}
+
 const STATUS_BODY: Readonly<Record<string, string>> = {
   blocked: "waiting for your input",
   done: "work finished",
@@ -34,6 +57,14 @@ export function statusNotificationBody(status: AgentStatus): string {
 export const ENDED_NOTIFICATION_BODY = "terminal ended";
 export const PERMISSION_NOTIFICATION_BODY = "waiting for your permission";
 export const ERROR_NOTIFICATION_BODY = "stopped on an error";
+
+/** herdr-core's holder died and took every terminal's program with it (server/collector.ts onHolderLost): one alert for the PC */
+export const TERMINALS_LOST_NOTIFICATION_BODY = "all terminals stopped, likely out of memory";
+
+/** The tag of a PC's own alert (no pane): a later one of the same PC replaces it. */
+export function pcNotificationTag(machineId = "local"): string {
+  return machineId === "local" ? "herdr-pc-terminals-lost" : `herdr-remote-${encodeURIComponent(machineId)}-terminals-lost`;
+}
 
 export function paneNotificationTag(paneId: string, machineId = "local"): string {
   return machineId === "local" ? `herdr-pane-${paneId}` : `herdr-remote-${encodeURIComponent(machineId)}-${encodeURIComponent(paneId)}`;

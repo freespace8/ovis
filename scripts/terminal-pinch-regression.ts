@@ -62,16 +62,16 @@ export async function checkTerminalPinch(browser: Browser, origin: string, paneI
       });
     });
     const probe = () => page.evaluate(() => ({
-      fontPx: parseFloat(getComputedStyle(document.querySelector(".pane-terminal :is(.ghostty-text, .xterm-rows)")!).fontSize),
-      // libghostty's rows, or xterm's where it draws alone: both hold one element a grid row
-      rows: (document.querySelectorAll(".pane-terminal .ghostty-row").length || document.querySelectorAll(".pane-terminal .xterm-rows > div").length),
+      fontPx: parseFloat(getComputedStyle(document.querySelector(".pane-terminal .ghostty-text")!).fontSize),
+      // libghostty draws one element a grid row
+      rows: document.querySelectorAll(".pane-terminal .ghostty-row").length,
       saved: JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").terminalFontSize as number | undefined,
       transform: (document.querySelector(".pane-terminal .xterm") as HTMLElement).style.transform,
       computedTransform: getComputedStyle(document.querySelector(".pane-terminal .xterm")!).transform,
       wheels: (window as Window & { wheels_: number }).wheels_,
       wheelModes: (window as Window & { wheelModes_: number[] }).wheelModes_.slice(),
       cell: document.querySelector(".pane-terminal .xterm-screen")!.getBoundingClientRect().height
-        / (document.querySelectorAll(".pane-terminal .ghostty-row").length || document.querySelectorAll(".pane-terminal .xterm-rows > div").length),
+        / document.querySelectorAll(".pane-terminal .ghostty-row").length,
       remaining: (window as Window & { remaining_: number[] }).remaining_,
       touchEnds: (window as Window & { touchEnds_: number }).touchEnds_,
       scale: visualViewport!.scale,
@@ -191,7 +191,7 @@ export async function checkTerminalPinch(browser: Browser, origin: string, paneI
     const reduced = await probe();
     assert.equal(reduced.saved, 13, "pinch in saves 13 px after settling");
     assert.equal(resizes - rBack, reduced.focused ? 1 : 0, "pinch in release resizes exactly once only when the terminal is in use");
-    for (const [from, to, size] of [[100, 240, 22], [240, 60, 10], [100, 130, 13]] as const) {
+    for (const [from, to, size] of [[100, 240, 22], [240, 60, 9], [100, 144, 13]] as const) {
       const rClamp = resizes;
       await spreadTo(from, to);
       await until(async () => (await probe()).fontPx === size, `pinch ${from} to ${to} renders ${size} px before release`);
@@ -287,7 +287,7 @@ export async function checkTerminalPinch(browser: Browser, origin: string, paneI
     await until(() => ready, "reloaded terminal must accept input");
     await until(async () => (await probe()).fontPx === 20, "saved font survives reload");
     assert.deepEqual(errors, [], "pinch regression has no page errors");
-    console.log("PASS terminal pinch: live font and badge while pinching, no resize until release, exactly one on release, clamps 10–22, cancel restores, no scroll during or after a pinch, kept after reload");
+    console.log("PASS terminal pinch: live font and badge while pinching, no resize until release, exactly one on release, clamps 9–22, cancel restores, no scroll during or after a pinch, kept after reload");
   } finally { await context.close(); }
 }
 

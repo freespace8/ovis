@@ -1,6 +1,6 @@
 /**
  * Japanese for the keys only the chat files use:
- * components/ChatView.tsx, components/Markdown.tsx, components/MermaidLightbox.tsx,
+ * components/ChatView.tsx, components/ChatWork.tsx, components/ChatTurn.tsx, components/Markdown.tsx, components/MermaidLightbox.tsx,
  * components/ChatMinimap.tsx, components/ImageLightbox.tsx, components/BackgroundTasks.tsx,
  * components/BackgroundAgentDetail.tsx, components/Artifacts.tsx, components/OmpBtw.tsx, components/MarkdownLinkMenu.tsx,
  * lib/workBlocks.ts (with CATEGORY_LABEL), lib/toolVerbs.ts (with VERB_LABEL), lib/outcomeChip.ts,
@@ -42,6 +42,7 @@ export const CHAT_JA: Record<string, string> = {
   "Arguments omitted (too large)": "引数が大きすぎるため省略しました",
   "thinking": "思考",
   "Working…": "作業中…",
+  "Waiting for background tasks…": "バックグラウンドタスクを待機中…",
   "Worked": "作業完了",
   "Copy as markdown": "Markdown としてコピー",
   "Copy as plain text": "プレーンテキストとしてコピー",
@@ -98,6 +99,7 @@ export const CHAT_JA: Record<string, string> = {
   "Pictures from this work": "この作業で得た画像",
   "All {count} pictures": "{count} 枚の画像をすべて表示",
   "Attached image": "添付画像",
+  "[Image #{n}]": "[画像 #{n}]",
   "Conversation compacted": "会話を圧縮しました",
   "Show summary": "要約を表示",
   "Hide summary": "要約を閉じる",
@@ -242,7 +244,6 @@ export const CHAT_JA: Record<string, string> = {
   "{n} of {count}": "{count} 枚中 {n} 枚目",
   "Couldn't copy the image. Download it instead.": "画像をコピーできませんでした。代わりにダウンロードしてください。",
   "Couldn't save the image.": "画像を保存できませんでした。",
-  "Saved to Downloads.": "ダウンロードに保存しました。",
   "Conversation turns": "会話のターン",
   "Go to turn {n}": "ターン {n} へ移動",
   "Show full message": "メッセージ全体を表示",
@@ -263,4 +264,5 @@ export const CHAT_JA: Record<string, string> = {
   "Searched the whole conversation.": "会話全体を検索しました。",
   "This message is no longer in the conversation.": "このメッセージはもう会話にありません。",
   "Couldn't load the earlier messages.": "以前のメッセージを読み込めませんでした。",
+  "Waiting for the PC…": "PC の応答を待っています…",
 };

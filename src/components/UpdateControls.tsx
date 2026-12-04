@@ -12,6 +12,7 @@ import { useDesktopAppUpdate, type DesktopAppUpdate, type DesktopUpdateLine } fr
 import { usePreviewAppUpdate } from "../lib/previewAppUpdate.ts";
 import { lazyChunkFailed, onLazyChunkFailure } from "../lib/lazyChunk.ts";
 import { Markdown } from "./Markdown.tsx";
+import { ProgressLine } from "./ProgressBar.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { SettingsBare, SettingsRow } from "./SettingsControls.tsx";
 import "./Machines.css";
@@ -79,12 +80,7 @@ function UpdateProgress({ status, fallback }: { status: UpdateStatus | null; fal
   const t = useT();
   const view = describeUpdate(status);
   const label = view ? t(view.label) : fallback;
-  return <div className="bridge-progress update-progress">
-    <p className="bridge-progress-step"><span>{label}</span>{view && <span className="bridge-progress-count">{view.step}</span>}</p>
-    <div className="bridge-progress-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} {...(view ? { "aria-valuenow": view.percent } : {})}>
-      <span className={view ? "" : "is-indeterminate"} style={view ? { width: `${view.percent}%` } : undefined} />
-    </div>
-  </div>;
+  return <ProgressLine className="update-progress" label={label} count={view?.step ?? null} percent={view?.percent ?? null} />;
 }
 
 /** The app's own version and check, in About's row (desktop app): the app downloads updates by itself, and this checks now */
@@ -171,7 +167,7 @@ export function UpdateControls({ updates, bridgesFollow = false }: { updates: Up
     <div className="settings-card"><div className="settings-item">
     <p className="settings-hint">{t("Running {version}", { version: runningAppVersion(status, __APP_VERSION__) })}</p>
     {tabVersion && reload !== "restart" && <p className="settings-hint">{t("This tab still runs {version} until it is reloaded.", { version: tabVersion })}</p>}
-    {installing && !error ? <div role="status"><UpdateProgress status={status} fallback={t(status?.phase === "building" ? "Installing dependencies and building…" : "Restarting the bridge…")} /></div> : <p className="settings-hint" role={error || status?.error || failure ? "alert" : "status"}>
+    {installing && !error ? <div role="status"><UpdateProgress status={status} fallback={t(status?.phase === "building" ? "Installing dependencies and building…" : "Restarting the bridge…")} /></div> : <p className="settings-hint" role={error || status?.error || failure === "offer-changed" ? "alert" : "status"}>
       {(failure === "offer-changed" ? t("A newer release was published after you chose this update, so nothing was installed. Check again to review it.") : null) ?? error ?? status?.error ?? (restart ? <><span>{t("Ovis was updated on this PC. Restart it there to load the update.")}</span> <ExternalLink kind="link" className="settings-link" href={RESTART_HELP}>{t("How to restart")}</ExternalLink></> : null) ?? blocked ?? (busy ? t("Checking for updates…") :
         status?.available ? t("Version {version} is available.", { version: versionLabel(status.latest_version, status.latest_revision) ?? "" }) : status?.checked_at ? t("Up to date.") : t("Waiting for an update check…"))}
     </p>}
@@ -233,9 +229,9 @@ export function HerdrUpdateControls({ enabled, herdrVersion, showVersion = false
       <button type="button" className={stale ? "btn btn-primary" : "btn"} disabled={busy} onClick={() => void request()}>{t("Update herdr")}</button>
     </div>
     {(error || busy) && <p className="settings-hint" role={error ? "alert" : "status"}>{error ?? t("Updating herdr…")}</p>}
-    {!busy && status.output && <pre className="update-output" role={status.phase === "error" ? "alert" : undefined} data-failed={status.phase === "error" || undefined}>{status.output}</pre>}
+    {!busy && status.output && <pre className="update-output" role={status.phase === "error" && !error ? "alert" : undefined} data-failed={status.phase === "error" || undefined}>{status.output}</pre>}
     {/* a failure herdr printed nothing for still says it failed */}
-    {!busy && !status.output && status.phase === "error" && <p className="settings-hint" role="alert">{t("herdr could not be updated, and it printed nothing to say why.")}</p>}
+    {!busy && !status.output && status.phase === "error" && <p className="settings-hint" role={error ? undefined : "alert"}>{t("herdr could not be updated, and it printed nothing to say why.")}</p>}
     </div></div>
   </section>;
 }

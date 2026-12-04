@@ -5,7 +5,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { legacyName } from "../../../server/legacy-env.ts";
-import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, processStart, processStartSync, readSaved, serverEnv, startCore, startServer, stopServer, withoutInherited, writeSaved } from "./children.ts";
+import { readSaved } from "../../../shared/desktop-command-listener.ts";
+import { processStart, processStartSync, withoutInherited } from "../../../shared/desktop-process.ts";
+import { choosePort, compareVersions, coreEnv, endLeftover, installCore, layout, openLog, portFree, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved } from "./children.ts";
 
 const dirs: string[] = [];
 const listeners: Server[] = [];
@@ -66,6 +68,19 @@ describe("environments", () => {
     const env = serverEnv({ PATH: "/bin", HOST: "0.0.0.0", HERDR_PLUGIN_ROOT: "/p", OVIS_MANAGED: "1", HERDR_SOCKET: "/s", OVIS_TOKEN: "t" }, { hc: "/app/bin/herdr-core", stateDir: "/data/server", port: 4321 });
     expect(env).toMatchObject({ PATH: "/bin", OVIS_RUNTIME: "herdr-core", OVIS_HC_BIN: "/app/bin/herdr-core", OVIS_HC_BIN_BUNDLED: "1", OVIS_STATE_DIR: "/data/server", HOST: "127.0.0.1", PORT: "4321", HC_SESSION: "ovis", OVIS_DESKTOP_APP: "1" });
     for (const name of ["HERDR_PLUGIN_ROOT", "OVIS_MANAGED", "HERDR_SOCKET", "OVIS_TOKEN"]) expect(env).not.toHaveProperty(name);
+  });
+
+  it("passes the built-in browser's endpoint file only when the app names one, never one it was started with", () => {
+    const inherited = { OVIS_BROWSER_CDP: "/elsewhere/cdp.json" };
+    expect(serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1 })).not.toHaveProperty("OVIS_BROWSER_CDP");
+    expect(serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, browserDoor: "/app/cdp.json" })).toHaveProperty("OVIS_BROWSER_CDP", "/app/cdp.json");
+    expect(serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, commandDir: "/app/cli" })).toHaveProperty("OVIS_TERMINAL_COMMAND_DIR", "/app/cli");
+  });
+
+  it("passes the own window's secret only when the app made one, never one it was started with", () => {
+    const inherited = { OVIS_WINDOW_SECRET: "from-elsewhere" };
+    expect(serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1 })).not.toHaveProperty("OVIS_WINDOW_SECRET");
+    expect(serverEnv(inherited, { hc: "/hc", stateDir: "/s", port: 1, windowSecret: "this-launch" })).toHaveProperty("OVIS_WINDOW_SECRET", "this-launch");
   });
 
   it("drops a token set under its name from before the rename, which the server would take back", () => {

@@ -3,10 +3,53 @@ import { type CardTextKey } from "../../shared/card-text.ts";
 import { type OpenCodeFormFieldOption, type OpenCodeFormInfo, type OpenCodePermissionDecision, type OpenCodePermissionRequest } from "../opencode-service.ts";
 import { createHash } from "node:crypto";
 import type { ReaderContext } from "./registry.ts";
-import type { InteractionPlan } from "./interaction-plan.ts";
+import { pickerPlan, type InteractionPlan } from "./interaction-plan.ts";
 import type { PiAskUserForm } from "../pi-ask-bridge.ts";
 import type { NativeSteps } from "./step-navigate.ts";
 import type { RecordRequest } from "./record.ts";
+
+/** Strips ANSI sequences and splits a terminal screen into lines. */
+export function plainLines(screen: string, trimEnd = false): string[] {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  return trimEnd ? lines.map((line) => line.trimEnd()) : lines;
+}
+
+/** Builds a DialogReader matching `id` on `parsed?.responder` with `reread: "none"` and `list: "none"` defaults. */
+export function dialogReader(
+  id: ParsedPrompt["responder"],
+  agents: readonly string[],
+  priority: number,
+  parse: (screen: string, ctx: ReaderContext) => ParsedPrompt | null,
+  options: Partial<Pick<DialogReader, "reread" | "list" | "interaction" | "kind" | "echoOf" | "chromeStart">> = {},
+): DialogReader {
+  return {
+    id, agents, priority,
+    reread: options.reread ?? "none",
+    list: options.list ?? "none",
+    ...options,
+    parse: (screen, ctx) => {
+      const parsed = parse(screen, ctx);
+      return parsed?.responder === id ? parsed : null;
+    },
+  };
+}
+
+/** Standard arrow-key picker interaction verifying the option label under the cursor before Enter. */
+export function menuPickerInteraction(parse: (screen: string) => ParsedPrompt | null): (parsed: ParsedPrompt) => InteractionPlan {
+  return (parsed) => pickerPlan(
+    parsed, parse,
+    parsed.options.map((_, index) => keySteps([...navigationKeys(index - parsed.selectedIndex), KEY.enter])),
+    (shown, cursor) => shown.options[cursor]?.label,
+  );
+}
+
+/** Picker interaction driven by `parsed.optionSteps`, verifying a label function under the cursor. */
+export function stepsPickerInteraction(
+  parse: (screen: string) => ParsedPrompt | null,
+  label: (shown: ParsedPrompt, cursor: number, toggles: number) => string | undefined = (shown, cursor) => shown.menuLabels[cursor],
+): (parsed: ParsedPrompt) => InteractionPlan {
+  return (parsed) => pickerPlan(parsed, parse, parsed.optionSteps ?? [], label);
+}
 
 export function onePerPass<T>(parse: (screen: string, ctx: ReaderContext) => T): (screen: string, ctx: ReaderContext) => T {
   let last: { screen: string; ctx: ReaderContext; value: T } | null = null;
@@ -63,6 +106,7 @@ export const KEY = {
 } as const;
 
 type Responder =
+  | "copilot-question"
   | "codex-question"
   | "codex-async-question"
   | "codex-queued-question"
@@ -101,8 +145,12 @@ type Responder =
   | "hermes-question"
   | "hermes-input"
   | "agy-question"
+  | "agy-approval"
+  | "agy-trust"
+  | "devin-trust"
   | "hermes-approval"
   | "dsh-question"
+  | "kiro-approval"
   | "hermes-help"
   | "hermes-status"
   | "hermes-version"
@@ -110,6 +158,7 @@ type Responder =
   | "hermes-reload-skills"
   | "omp-submit"
   | "omp-handoff"
+  | "omp-form"
   | "opencode-question"
   | "opencode-permission"
   | "opencode-v1-question"
@@ -123,6 +172,11 @@ export type ParsedPrompt = InteractivePrompt & {
   catalogChanged?: true;
   responder: Responder;
   omoQuestion?: { call: string; index: number };
+  /**
+   * An OmO question its call asks alone, and does not wait on: the key OmO files its answer under and its options' labels
+   * as OmO keeps them (trimmed, as its ask-user schema does), for an answer sent as data on the pane's control socket (omo-answer.ts).
+   */
+  omoData?: { key: string; labels: string[] };
   nativeSteps?: NativeSteps;
   openCodeForm?: {
     formId: string;
@@ -139,6 +193,8 @@ export type ParsedPrompt = InteractivePrompt & {
   openCodePermission?: { requestID: string; sessionID: string; decisions: OpenCodePermissionDecision[] };
   piAskForm?: { identity: string; index: number };
   claudeTabs?: { identity: string; index: number };
+  /** Model named in Claude's cached-conversation switch confirmation, not in its other confirm menus. */
+  claudeModelSwitch?: string;
   piAskUser?: PiAskUserForm;
   piAskTyping?: true;
   /** what pi-ask's open Other editor holds, as its row shows it */
@@ -149,6 +205,12 @@ export type ParsedPrompt = InteractivePrompt & {
   ompQuestionCut?: true;
   /** omp: the pane's one open ask call this card was read under (session and call id, omp-ask.ts), checked again before each key */
   ompCall?: string;
+  /** The choice group shown in an omp 19 form; rows may run past the scrolled box's edges. */
+  ompFormChoices?: OmpFormChoiceWindow;
+  /** A text or dropdown field whose position in a multi-field form isn't visible. */
+  ompFormPositionUnverified?: true;
+  /** The uniquely matched radio group in the bound omp form call, stable as the box scrolls. */
+  ompFormRadioGroup?: number;
   /** gjc's selector: its title's rows as drawn, top to bottom, which the card splits into a question and a body (server/gjc-ask.ts) */
   gjcTitleRows?: string[];
   /** gjc's selector: the width of its outer border rule, when framed, for width-consistent soft-wrap checks (server/gjc-ask.ts) */
@@ -160,8 +222,8 @@ export type ParsedPrompt = InteractivePrompt & {
    * the shell command of an approval dialog the approval hub binds a held request to (server/approvals/hub.ts): Claude's
    * Bash approval, as its panel shows it between its dashed rules, and OmO's permission dialog for a shell command and
    * the one Ovis's pi extension draws like it (dialogs/pi.ts), omp's bash approval (dialogs/omp.ts), and the command of
-   * Codex's approval of a request it asks a client on its own app server (dialogs/codex.ts); null for a dialog the screen
-   * does not show whole
+   * Codex's approval of a request it asks a client on its own app server (dialogs/codex.ts), and the words of Claude's
+   * one-question dialog (kind `question`); null for a dialog the screen does not show whole
    */
   approvalCommand?: string | null;
   /** which of the agent's approval dialogs it is, where it has several (server/approvals/hub.ts ApprovalDialog.kind) */
@@ -173,6 +235,7 @@ export type ParsedPrompt = InteractivePrompt & {
   approvalHeldOnly?: true;
   /** the pending request in the agent's own record whose command the card shows (dialogs/record.ts), checked again before each key */
   record?: RecordRequest;
+  copilotAsk?: RecordRequest;
   /** the JSON-RPC id of the question the pane's own Codex server waits on that the card shows (codex-question.ts) */
   servedAsk?: string;
   lettaSearch?: string;
@@ -189,6 +252,25 @@ export type ParsedPrompt = InteractivePrompt & {
   multiSteps?: (choices: number[]) => AnswerStep[];
   rowKey?: AnswerStep | null;
 };
+
+/** A choice group as the omp 19 form draws it: its option labels (Other apart), their ticks and the row under the cursor. */
+export interface OmpFormChoices {
+  labels: string[];
+  checked: boolean[];
+  multi: boolean;
+  /** an index into `labels`, or `labels.length` on the Other row */
+  cursor: number;
+  /** the Other row, null when none shows */
+  other: { label: string; text: string; ticked: boolean } | null;
+  caption: string;
+}
+
+/** The visible rows of a choice group: more options may be above (`top`) or below (`bottom`). */
+export interface OmpFormChoiceWindow {
+  shown: OmpFormChoices;
+  top: boolean;
+  bottom: boolean;
+}
 
 export type AnswerStep = { keys?: string[]; text?: string; pick?: true };
 
@@ -331,10 +413,14 @@ function ownByIndex(words: readonly (CardWords | null)[]): Record<number, CardTe
 /** The most of a card's body the card shows; finishPrompt cuts a longer one there. */
 export const CARD_BODY_MAX = 12_000;
 
+type PromptInternalDefaults = "checkedOptionIndices" | "customMenuIndex" | "rejectWithEscapeIndex";
+export type PromptInternal = Omit<ParsedPrompt, keyof InteractivePrompt | PromptInternalDefaults>
+  & Partial<Pick<ParsedPrompt, PromptInternalDefaults>>;
+
 export function finishPrompt(
   agent: string,
   draft: PromptDraft,
-  internal: Omit<ParsedPrompt, keyof InteractivePrompt>,
+  internal: PromptInternal,
   hashed: Partial<Pick<InteractivePrompt, "title" | "question" | "body" | "steps" | "can_step_back" | "can_step_next" | "default_option_index" | "default_option_indices" | "default_custom_text">> & { call?: string } = {},
 ): ParsedPrompt {
   const input: Omit<InteractivePrompt, "id" | "agent"> = {
@@ -361,7 +447,12 @@ export function finishPrompt(
     .slice(0, 12);
   // Hash all approval details before applying the display cap. Cursor movement
   // is excluded, but a different command, plan or option description is stale.
-  return { id, agent, ...input, body: input.body?.slice(0, CARD_BODY_MAX) ?? null, ...(Object.keys(owned).length > 0 ? { own_text: owned } : {}), ...internal };
+  return {
+    id, agent, ...input, body: input.body?.slice(0, CARD_BODY_MAX) ?? null,
+    ...(Object.keys(owned).length > 0 ? { own_text: owned } : {}),
+    checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
+    ...internal,
+  };
 }
 
 export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
@@ -398,7 +489,8 @@ export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
 
 export interface OmoAsk {
   id?: string;
-  questions: { header: string; question: string; multiSelect: boolean; options: { label: string; description: string | null }[] }[];
+  /** `id`: the key OmO files this question's answer under, where its call says it (omo-questions.ts omoAskOf) */
+  questions: { id?: string; header: string; question: string; multiSelect: boolean; options: { label: string; description: string | null }[] }[];
   /** false: the call does not wait for its answer, and OmO folds it into a widget over its input box */
   wait?: boolean;
 }
@@ -592,6 +684,19 @@ export function piModelRows(lines: string[], startIndex: number, minRows = 2): {
 
 export function navigationKeys(delta: number): string[] {
   return Array.from({ length: Math.abs(delta) }, () => delta > 0 ? KEY.down : KEY.up);
+}
+
+export function toggleMultiSelectKeys(count: number, selectedIndex: number, checked: readonly number[], picked: readonly number[]): { keys: string[]; cursor: number } {
+  const want = new Set(picked);
+  const have = new Set(checked);
+  let cursor = selectedIndex;
+  const keys: string[] = [];
+  for (let index = 0; index < count; index++) {
+    if (want.has(index) === have.has(index)) continue;
+    keys.push(...navigationKeys(index - cursor), KEY.space);
+    cursor = index;
+  }
+  return { keys, cursor };
 }
 
 export function sliderKeys(delta: number): string[] {

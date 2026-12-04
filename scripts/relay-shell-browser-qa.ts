@@ -71,14 +71,14 @@ export async function defaultStep2BrowserQa({ createServer }: RelayServerTree): 
         await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
         const lockState = () => page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/lock" && response.request().method() === "GET");
         const unbound = lockState();
-        await openSettingsPage(page, "Devices and PCs");
+        await openSettingsPage(page, "PCs & devices");
         assert.ok((await unbound).status() >= 400);
         assert.equal(await page.locator(".strict-mode").count(), 0);
         assert.equal(await page.getByText("Strict mode needs this PC signed in to an Ovis account.", { exact: true }).count(), 0);
         app.context.services.devices.bindByService("acct_browser_qa");
         await page.reload();
         await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-        await openSettingsPage(page, "Devices and PCs");
+        await openSettingsPage(page, "PCs & devices");
         // one row of More settings, its switch; what it ends is named once it is turned on
         await openSettingsFolds(page);
         await page.getByRole("switch", { name: "Strict mode (Linux)", exact: true }).waitFor();
@@ -206,17 +206,28 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
   const offerUrl = (offer: RelayOffer): string => encodeOffer(offer, origin);
   const scopeOf = (serverId: string): string => `${origin}/s/${serverId}/`;
 
-  interface BridgeSocket { url: string; assigned: Promise<void>; pcAnswered: Promise<void>; answeredRelay: Promise<void>; answeredPc: Promise<void> }
+  interface BridgeSocket { url: string; assigned: Promise<void>; pcAnswered: Promise<void>; answeredRelay: Promise<void>; answeredPc: Promise<void>; bytes: { in: number; out: number }; ended: boolean }
   class Bridge {
     mode: "carry" | "hold" | "silent" = "carry";
     release = deferred<void>();
     readonly sockets: BridgeSocket[] = [];
     private readonly waiters: ((socket: BridgeSocket) => void)[] = [];
     private readonly pending: BridgeSocket[] = [];
+    private readonly watchers = new Set<() => void>();
     opened(socket: BridgeSocket): void {
       this.sockets.push(socket);
       const waiter = this.waiters.shift();
       if (waiter) waiter(socket); else this.pending.push(socket);
+      this.changed();
+    }
+    changed(): void { for (const watcher of [...this.watchers]) watcher(); }
+    /** settles once `holds` is true of the sockets, checked as each opens or ends */
+    until(holds: () => boolean): Promise<void> {
+      return new Promise((resolve) => {
+        const check = (): void => { if (holds()) { this.watchers.delete(check); resolve(); } };
+        this.watchers.add(check);
+        check();
+      });
     }
     next(): Promise<BridgeSocket> {
       const ready = this.pending.shift();
@@ -230,17 +241,20 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       const pcAnswered = deferred<void>();
       const answeredRelay = deferred<void>();
       const answeredPc = deferred<void>();
-      bridge.opened({ url: ws.url(), assigned: assigned.promise, pcAnswered: pcAnswered.promise, answeredRelay: answeredRelay.promise, answeredPc: answeredPc.promise });
+      const socket: BridgeSocket = { url: ws.url(), assigned: assigned.promise, pcAnswered: pcAnswered.promise, answeredRelay: answeredRelay.promise, answeredPc: answeredPc.promise, bytes: { in: 0, out: 0 }, ended: false };
+      bridge.opened(socket);
       if (bridge.mode === "silent") return;
       let frames = 0;
       let sent = 0;
-      relayBrowserSocket(ws, () => relayUrl(ws.url()), () => {
+      relayBrowserSocket(ws, () => relayUrl(ws.url()), (bytes) => {
         frames += 1;
+        socket.bytes.in += bytes;
         if (frames === 1) assigned.resolve(); else pcAnswered.resolve();
-      }, bridge.mode === "hold" ? bridge.release.promise : undefined, () => {
+      }, bridge.mode === "hold" ? bridge.release.promise : undefined, (bytes) => {
         sent += 1;
+        socket.bytes.out += bytes;
         if (sent === 1) answeredRelay.resolve(); else answeredPc.resolve();
-      });
+      }, () => { socket.ended = true; bridge.changed(); });
     });
   }
 
@@ -719,10 +733,11 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await pcLink(a, "Mac mini").waitFor();
       assert.equal(await pcLink(a, "Mac mini").count(), 1, "the front page lists an account PC this device can open, once");
       assert.equal(await pcLink(a, "Mac mini").locator(".phone-pc-tag").textContent(), "Relay", "tagged as a relay PC");
-      await a.goto(`${APP}/#add`);
-      // from the front page that is a same-document hash change: the load draws My PCs, as a PC's More opens it
+      // the front page a PC was left for (Back, Cancel: shell.tsx FRONT_CHOSEN): the load draws My PCs, and launches nothing
+      await a.evaluate(() => sessionStorage.setItem("ovis-front-chosen", "1"));
+      await a.goto(`${APP}/`);
       await a.reload();
-      await a.locator('[data-view="my-pcs"] .relay-add-back').waitFor();
+      await a.locator('[data-view="my-pcs"]').waitFor();
       // a PC this device is not let into yet is On like any other: its own page asks for the approval
       await pcLink(a, "Mac mini").locator(".relay-add-saved-note", { hasText: /^On$/ }).waitFor();
       assert.equal(await front(a).getByText("Needs approval").count(), 0, "My PCs never says Needs approval");
@@ -754,7 +769,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await front(a).locator("li.my-pc", { hasText: "Mac mini" }).locator('[data-action="forget-pc"]').waitFor();
       await front(a).locator('[data-action="forget-done"]').click();
       await front(a).locator("li.my-pc", { hasText: "Mac mini" }).locator("a.relay-add-saved-pc").waitFor();
-      log9(`new PC: Mac mini ${pc2.id} listed itself and opened its local-only window -> My PCs (/#add) notes it On -> its own page's sheet (new) -> Ask to join (no confirm step after it, no second Pair) -> typed the ${asked!.digits.length} digits its own screen listed -> approved on the PC -> app -> listed as this device's own`);
+      log9(`new PC: Mac mini ${pc2.id} listed itself and opened its local-only window -> My PCs notes it On -> its own page's sheet (new) -> Ask to join (no confirm step after it, no second Pair) -> typed the ${asked!.digits.length} digits its own screen listed -> approved on the PC -> app -> listed as this device's own`);
 
       await a.goto(`${APP}/s/${pc1.id}/`);
       await inApp(a);
@@ -806,10 +821,11 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
           // there and stays to correct (no lookup goes out for it), and Cancel closes the field
           await front(page).locator('[data-tab-panel="relay"] [data-action="add-code"]').click();
           const codeField = front(page).locator('[data-code-form] input[name="code"]');
-          await codeField.fill("x");
+          await codeField.pressSequentially("ab3de");
+          assert.equal(await codeField.inputValue(), "AB3DE-", `the field puts the dash in after five characters (${width}px)`);
           await front(page).locator('[data-code-form] button[type="submit"]').click();
           await front(page).locator('[data-code-form] [role="alert"]').waitFor();
-          assert.equal(await codeField.inputValue(), "x", `a code that does not read stays in its field to correct (${width}px)`);
+          assert.equal(await codeField.inputValue(), "AB3DE-", `a code that does not read stays in its field to correct (${width}px)`);
           await capture(page, `code-field-${width}-${theme}`);
           await front(page).locator("[data-code-form]").getByRole("button", { name: "Cancel", exact: true }).click();
           await front(page).locator("[data-code-form]").waitFor({ state: "detached" });
@@ -1092,7 +1108,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       assert.equal((await renamed.json() as { label: string }).label, "Renamed QA phone");
       const statusesBefore = await relayStatuses();
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      await openSettingsPage(page, "Devices and PCs");
+      await openSettingsPage(page, "PCs & devices");
       await page.getByRole("button", { name: "Rename Renamed QA phone", exact: true }).waitFor();
       // the hosted shell offers no relay at all (a relayed phone can neither pair nor reset there:
       // relayOffered in components/ConnectPhoneDialog.tsx): no Ovis relay group in More settings, checked once the page consumed the relay status the group would follow,
@@ -1100,8 +1116,8 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       await page.waitForFunction((seen) => ((window as unknown as { qaRelayStatuses?: number }).qaRelayStatuses ?? 0) > seen, statusesBefore);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const settings = page.locator(".settings-dialog");
-      assert.equal(await settings.locator('[data-section="devices"]').count(), 1, "the shell's Devices and PCs lists the devices");
-      assert.equal(await settings.locator('[data-section="relay"]').count(), 0, "the hosted shell's Devices and PCs has no Ovis relay group");
+      assert.equal(await settings.locator('[data-section="devices"]').count(), 1, "the shell's PCs & devices lists the devices");
+      assert.equal(await settings.locator('[data-section="relay"]').count(), 0, "the hosted shell's PCs & devices has no Ovis relay group");
       assert.equal(await settings.getByRole("switch", { name: "Ovis relay", exact: true }).count(), 0, "no relay switch under the shell");
       note(`settings: Phone & devices in the shell lists the phone and has no relay group (relay statuses consumed: ${await relayStatuses()})`);
       await inApp(page);
@@ -1371,7 +1387,7 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       const fakeA = await startFakePushService();
       const fakeB = await startFakePushService();
       fakes.push(fakeA, fakeB);
-      const { context, page: pageA } = await open({ width: 1440, height: 900 });
+      const { context, page: pageA, bridge: bridgeA } = await open({ width: 1440, height: 900, theme: "light" });
       await context.grantPermissions(["notifications"], { origin });
       await fakePushManager(context, { [A]: fakeA.subscription, [B]: fakeB.subscription });
       const requests: string[] = [];
@@ -1429,6 +1445,68 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
       assert.deepEqual(direct, [], "the page never reached either PC except through the relay");
       say(`push: fake A received ${fakeA.received.length}, fake B received ${fakeB.received.length}; ${requests.length} page requests, none to either PC's own address (${base}, ${base2})`);
       keep("task-18-push.txt", `# relay-shell-browser-qa (l): push alerts over the relay, two PCs in one shell origin\n${push.join("\n")}\n`);
+
+      // (l2) the sidebar's other PCs (src/lib/relay/otherPcs.ts): on PC A's page, Laptop (PC B) is a fold-able tree of its
+      // own, reached on a relay session the page opens while it is unfolded and drops while the page is hidden
+      {
+        const trees: string[] = [];
+        const tellTree = (line: string): void => { trees.push(line); note(line); };
+        await closeMarked(pageB);
+        const workspace = await workspaceCreate({ cwd: stateDir2, label: "Laptop tree" });
+        try {
+          const toB = () => bridgeA.sockets.filter((socket) => socket.url.includes(B));
+          const openToB = () => toB().filter((socket) => !socket.ended).length;
+          const shotTree = async (name: string): Promise<void> => { if (evidence) await pageA.screenshot({ path: join(evidence, `task-18-tree-${name}.png`), animations: "disabled" }); };
+          const setHidden = (hidden: boolean) => pageA.evaluate((hidden) => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+            Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }, hidden);
+          await pageA.setViewportSize({ width: 1280, height: 800 });
+          await pageA.goto(scopeOf(A));
+          await inApp(pageA);
+          const laptop = pageA.locator('.machine-group[aria-label="PC Laptop"]');
+          const fold = laptop.locator("button.machine-title[aria-expanded]");
+          await fold.waitFor();
+          // the page's own PC folded, so the shots show the other PC's tree
+          const own = pageA.locator(".machine-group").first().locator("button.machine-title[aria-expanded]");
+          if (await own.getAttribute("aria-expanded") === "true") await own.click();
+          // a pane of Laptop drawn from Laptop's own session: connected, its output shown
+          const drawn = pageA.locator(`.terminal-stack[data-pane-owner*="shell-pc-${B}"][data-pane-content]`);
+          const sessionsBefore = toB().length;
+          assert.equal(await pageA.locator(`a[href="/s/${B}/"]`).count(), 0, "Laptop is no link to its own page any more");
+          assert.equal(await fold.getAttribute("aria-expanded"), "false", "another PC starts folded");
+          assert.equal(openToB(), 0, "a folded PC is not connected");
+          await fold.click();
+          const row = laptop.locator(".workspace-select", { hasText: "Laptop tree" });
+          await row.waitFor();
+          assert.equal(openToB(), 1, "one relay session for the unfolded PC");
+          tellTree(`tree: Laptop listed folded on PC A's page with no /s/ link and no session to it (${sessionsBefore} before); unfolded -> its workspace "Laptop tree" under it over 1 session of its own`);
+          const path = new URL(pageA.url()).pathname;
+          await row.click();
+          await pageA.waitForFunction(() => document.querySelector('.machine-group[aria-label="PC Laptop"] .workspace-select[aria-current="true"]') !== null);
+          assert.equal(new URL(pageA.url()).pathname, path, "picking Laptop's workspace keeps PC A's page");
+          await drawn.waitFor();
+          // Laptop's herdr read from Laptop's own /api/health: no "herdr offline" for its pane
+          await pageA.locator(".pill-offline").waitFor({ state: "detached" });
+          await shotTree("1280");
+          await setHidden(true);
+          await bounded(bridgeA.until(() => openToB() === 0), "Laptop's session ended while the page is hidden");
+          await setHidden(false);
+          await bounded(bridgeA.until(() => openToB() === 1), "Laptop's session opened again when the page showed");
+          await row.waitFor();
+          await drawn.waitFor();
+          tellTree(`tree: picked Laptop's workspace -> still on ${path}, its terminal drawn from Laptop's session; page hidden -> that session closed; shown -> one session again and the terminal back`);
+          await pageA.setViewportSize({ width: 390, height: 844 });
+          await pageA.locator(".drawer-toggle").click();
+          await pageA.locator(".sidebar.is-open").waitFor();
+          await row.waitFor();
+          await shotTree("390");
+          keep("task-18-tree.txt", `# relay-shell-browser-qa (l2): another PC as a tree on a PC's page\n${trees.join("\n")}\n`);
+        } finally {
+          await workspaceClose(workspace.workspace.workspace_id);
+        }
+      }
 
       const pending: string[] = [];
       const tell = (line: string): void => { pending.push(line); note(line); };

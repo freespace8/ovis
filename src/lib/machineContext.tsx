@@ -1,10 +1,11 @@
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useMemo, type RefObject } from "react";
 import * as api from "./api.ts";
-import type { HerdrIdentity } from "../../shared/machines.ts";
+import type { HerdrIdentity, Machine } from "../../shared/machines.ts";
 import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection } from "../../shared/protocol.ts";
 import type { ZoomMode } from "./layoutMap.ts";
 import { ReorderCoordinator } from "./workspaceOrder.ts";
 export const MachineContext = createContext("local");
+export const MachineRosterContext = createContext<RefObject<readonly Machine[]> | null>(null);
 export const useMachineId = () => useContext(MachineContext);
 /**
  * Which layout calls a PC's herdr answers, so the components offer only those, as VS Code's `when`
@@ -39,7 +40,7 @@ export function useMachineApi() {
     peekPaneConversation: (pane: string, prompts?: number) => api.peekPaneConversation(pane, id, prompts),
     searchPaneConversation: (pane: string, query: string, page?: Parameters<typeof api.searchPaneConversation>[3]) => api.searchPaneConversation(pane, query, id, page),
     fetchPanePrompt: (pane: string) => api.fetchPanePrompt(pane, id),
-    fetchPanePromptState: (pane: string) => api.fetchPanePromptState(pane, id),
+    fetchPanePromptState: (pane: string, signal?: AbortSignal) => api.fetchPanePromptState(pane, id, signal),
     answerPanePrompt: (answer: Parameters<typeof api.answerPanePrompt>[0]) => api.answerPanePrompt(answer, id),
     uploadPaneImage: (pane: string, image: Blob) => api.uploadPaneImage(pane, image, id),
     fetchPaneCommands: (pane: string) => api.fetchPaneCommands(pane, id),
@@ -54,6 +55,11 @@ export function useMachineApi() {
     fetchPanePlan: (pane: string) => api.fetchPanePlan(pane, id),
     fetchPaneArtifacts: (pane: string) => api.fetchPaneArtifacts(pane, id),
     fetchPaneBtw: (pane: string, signal?: AbortSignal) => api.fetchPaneBtw(pane, id, signal),
+    askSideQuestion: (pane: string, question: string, signal?: AbortSignal, thread?: string) => api.askSideQuestion(pane, question, id, signal, thread),
+    closeSideQuestion: (thread: string) => api.closeSideQuestion(thread, id),
+    fetchPaneModel: (pane: string, signal?: AbortSignal) => api.fetchPaneModel(pane, id, signal),
+    fetchAgentModels: (agent: string, signal?: AbortSignal, again?: boolean) => api.fetchAgentModels(agent, id, signal, again),
+    changePaneModel: (change: Parameters<typeof api.changePaneModel>[0]) => api.changePaneModel(change, id),
     closePane: (pane: string) => api.closePane(pane, id),
     focusPane: (pane: string) => api.focusPane(pane, id),
     closeWorkspace: (workspace: string, closeGroup = false) => api.closeWorkspace(workspace, id, closeGroup),
@@ -68,6 +74,7 @@ export function useMachineApi() {
     zoomPane: (pane: string, mode: ZoomMode) => api.zoomPane(pane, mode, id),
     swapPane: (pane: string, direction: PaneDirection) => api.swapPane(pane, direction, id),
     swapPaneWith: (pane: string, target: string) => api.swapPaneWith(pane, target, id),
+    movePaneBeside: (pane: string, target: string, side: PaneDirection) => api.movePaneBeside(pane, target, side, id),
     setSplitRatio: (tab: string, path: boolean[], ratio: number) => api.setSplitRatio(tab, path, ratio, id),
     resizePane: (pane: string, direction: PaneDirection) => api.resizePane(pane, direction, id),
     clearPane: (pane: string) => api.clearPane(pane, id),

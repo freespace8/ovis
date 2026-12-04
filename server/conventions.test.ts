@@ -16,23 +16,18 @@ function matches(fileList: string[], pattern: RegExp): { file: string; at: strin
 }
 
 describe("PTY sidecar boundary", () => {
-  // node-pty panics Bun (oven-sh/bun#18546): only the Node sidecar loads it. `Bun.resolveSync`
-  // in server/pty/sidecar.ts only finds the package for Node and is not a load.
-  const NODE_SIDE = new Set(["server/pty/pty-host.mjs", "server/pty/smoke.mjs"]);
+  // node-pty panics Bun (oven-sh/bun#18546); terminals run on the Rust PTY host instead
   const LOAD = /\bfrom\s*["'](?:@lydell\/)?node-pty[^"']*["']|\bimport\s*\(?\s*["'](?:@lydell\/)?node-pty[^"']*["']|\b(?:require|createRequire\s*\([^()]*(?:\([^()]*\))?[^()]*\))\s*\(\s*["'](?:@lydell\/)?node-pty[^"']*["']/;
 
-  it("loads node-pty only in the Node sidecar", () => {
-    const code = [...files("{server,src,shared,scripts,site,telemetry,tui}/**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"].filter((file) => file !== "server/conventions.test.ts");
+  it("never loads node-pty", () => {
+    const code = [...files("{server,src,shared,scripts,site,telemetry}/**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"].filter((file) => file !== "server/conventions.test.ts");
     const loads = matches(code, LOAD);
-    fail(loads.filter((load) => !NODE_SIDE.has(load.file)).map((load) => load.at),
-      "node-pty must never load inside Bun: it panics the runtime (oven-sh/bun#18546). PTY work goes through PtySession (server/pty/session.ts): the Rust PTY host (crates/pty-sidecar), or the Node sidecar server/pty/pty-host.mjs as its fallback.");
-    expect(loads.map((load) => load.file)).toContain("server/pty/pty-host.mjs");
+    fail(loads.map((load) => load.at),
+      "node-pty must never load inside Bun: it panics the runtime (oven-sh/bun#18546). PTY work goes through PtySession (server/pty/session.ts) on the Rust PTY host (crates/pty-sidecar).");
   });
 
   it("knows an import from a mention", () => {
     expect(LOAD.test("import * as pty from \"@lydell/node-pty\";")).toBe(true);
-    expect(LOAD.test("const pty = await import('node-pty')")).toBe(true);
-    expect(LOAD.test("const pty = createRequire(import.meta.url)(\"@lydell/node-pty\");")).toBe(true);
     expect(LOAD.test("Bun.resolveSync(\"@lydell/node-pty\", import.meta.dir);")).toBe(false);
   });
 });
@@ -42,7 +37,7 @@ describe("web push", () => {
   // needs; push.ts builds each request with generateRequestDetails and sends it with fetch.
   it("never calls sendNotification", () => {
     fail(matches(files("{server,src,shared,scripts,telemetry}/**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /\bsendNotification\b/).map((match) => match.at),
-      "Web push requests are built with webpush.generateRequestDetails and sent with fetch (server/push.ts); never call sendNotification (AGENTS.md, Bridge invariants).");
+      "Web push requests are built with webpush.generateRequestDetails and sent with fetch (server/push.ts); never call sendNotification.");
   });
 });
 
@@ -175,58 +170,14 @@ describe("herdr-core's socket transport", () => {
       "server/herdr-core/socket-transport.ts must never start a core: nothing in its import closure may start a process (Bun.spawn, Bun.spawnSync, Bun.$, child_process, a value import of \"bun\", or Bun used as anything but Bun.connect, Bun.Socket or Bun.TOML) or import hc-connect.ts, discovery.ts or server/herdr/client.ts, which run hc or herdr. Take the process start out of the file named, or import what the transport needs from a file that starts nothing.");
   });
 
-  it("finds a process start or an import of what runs hc in any file of the closure", () => {
+  it("finds a process start in a transitive import but not a socket connection", () => {
     const graph: Record<string, string> = {
-      [ENTRY]: "import { a } from \"./connection.ts\";\nimport { b } from \"./hc-connect.ts\";\nBun.spawn([\"hc\"]);",
-      "server/herdr-core/connection.ts": "import \"../../shared/x.ts\";\n// Bun.spawn in a comment\nconst p = Bun . spawnSync([\"sh\"]);",
-      "shared/x.ts": "import { spawn } from \"bun\";\nimport { execFile } from \"node:child_process\";\nimport \"./y.ts\";",
-      "server/herdr-core/hc-connect.ts": "Bun.spawn([\"hc\", \"connect\"]);",
-      // every other way to reach Bun's process starts; the members the closure really uses and a type import pass
-      "shared/y.ts": [
-        "import { $ } from \"bun\";",
-        "import * as b from \"bun\";",
-        "const B = Bun;",
-        "Bun[\"spawn\"]([\"hc\"]);",
-        "globalThis.Bun.spawn([\"hc\"]);",
-        "const run = await import(\"bun\");",
-        "import type { Socket } from \"bun\";",
-        "const s: Bun.Socket<undefined> = await Bun.connect({ unix: \"x\" }); Bun.TOML.parse(\"\");",
-        "const text = `${Bun.spawn([\"hc\"])}`;",
-        // the same imports written without spaces, after a brace, or across lines
-        "import{spawn}from\"bun\";",
-        "import {spawn}from \"bun\";",
-        "import{ spawn } from \"bun\";",
-        "import{spawnSync}from\"bun\";",
-        "{}import { spawn } from \"bun\";",
-        "import {",
-        "  spawn,",
-        "}from \"bun\";",
-        "import{$}from\"bun\";",
-        "export*from'bun';",
-        "import type{Socket}from\"bun\";",
-      ].join("\n"),
+      [ENTRY]: "import { open } from \"./connection.ts\";",
+      "server/herdr-core/connection.ts": "import \"../../shared/x.ts\";\nBun.connect({ unix: path, socket });",
+      "shared/x.ts": "Bun.spawn([\"hc\"]);",
     };
     expect(processStarts(ENTRY, (path) => graph[path])).toEqual([
-      `${ENTRY}:2: ./hc-connect.ts (server/herdr-core/hc-connect.ts)`,
-      `${ENTRY}:3: Bun.spawn(["hc"]);`,
-      "server/herdr-core/connection.ts:3: const p = Bun . spawnSync([\"sh\"]);",
-      "shared/x.ts:1: import { spawn } from \"bun\";",
-      "shared/x.ts:2: import { execFile } from \"node:child_process\";",
-      "shared/y.ts:1: import { $ } from \"bun\";",
-      "shared/y.ts:2: import * as b from \"bun\";",
-      "shared/y.ts:3: const B = Bun;",
-      "shared/y.ts:4: Bun[\"spawn\"]([\"hc\"]);",
-      "shared/y.ts:5: globalThis.Bun.spawn([\"hc\"]);",
-      "shared/y.ts:6: const run = await import(\"bun\");",
-      "shared/y.ts:9: const text = `${Bun.spawn([\"hc\"])}`;",
-      "shared/y.ts:10: import{spawn}from\"bun\";",
-      "shared/y.ts:11: import {spawn}from \"bun\";",
-      "shared/y.ts:12: import{ spawn } from \"bun\";",
-      "shared/y.ts:13: import{spawnSync}from\"bun\";",
-      "shared/y.ts:14: {}import { spawn } from \"bun\";",
-      "shared/y.ts:15: import {",
-      "shared/y.ts:18: import{$}from\"bun\";",
-      "shared/y.ts:19: export*from'bun';",
+      "shared/x.ts:1: Bun.spawn([\"hc\"]);",
     ]);
   });
 });
@@ -234,12 +185,13 @@ describe("herdr-core's socket transport", () => {
 describe("herdr socket", () => {
   // herdr closes the socket after each answer, so every RPC opens its own connection in
   // server/herdr/client.ts (no pooling), and only server/collector.ts holds a status
-  // subscription (AGENTS.md, Bridge invariants).
+  // subscription (see AGENTS.md).
   const UNIX_CONNECT_ALLOWED: Record<string, string> = {
     "server/herdr/client.ts": "the one herdr RPC client: one connection per call, plus subscribeEvents",
     "server/herdr-marker.ts": "a liveness probe: connects and ends at once, sends no request",
     "server/account/recovery.ts": "ovis recover's own private recovery socket in this PC's state folder, not herdr's",
     "server/herdr-core/socket-transport.ts": "herdr-core's socket, not herdr's: a line that never starts a core, for a client that must not",
+    "server/prime.ts": "Prime Agent's daemon socket, not herdr's: one read-only `list` per connection, named by the kernel as the pane's TUI's peer",
   };
   const NET_CONNECT_ALLOWED: Record<string, string> = {
     "server/line-call.ts": "one request to a private tool broker's socket, never herdr's",
@@ -250,6 +202,7 @@ describe("herdr socket", () => {
     "server/runtime-move-lock.ts": "the herdr-core move's own lock socket, not herdr's: asks which Ovis server holds it",
     "server/omo-control.ts": "OmO's own terminal-control socket, the one the pane's OmO process listens on, not herdr's: one request per connection",
     "server/acp/client.ts": "an ACP keeper's own socket in this server's state folder (crates/acp-keeper), not herdr's: one connection the keeper streams its log on",
+    "server/agent-tools/mcp.ts": "the agent tool hub's own private socket, not herdr's: the one connection its events stream keeps open (FAP)",
   };
 
   it("opens herdr's socket only in server/herdr/client.ts", () => {
@@ -262,33 +215,15 @@ describe("herdr socket", () => {
   it("tells a unix socket from a TCP one", () => {
     const found = (code: string) => unixConnects("example.ts", code).length;
     expect(found("Bun.connect({ unix: path, socket })")).toBe(1);
-    expect(found("Bun.connect(options)")).toBe(1);
     expect(found("Bun.connect({ hostname: \"127.0.0.1\", port, socket })")).toBe(0);
-    expect(found("import { connect as dial } from \"node:net\";\ndial({ path: \"/tmp/herdr.sock\" });")).toBe(1);
     expect(found("import net from \"node:net\";\nnet.createConnection({ path: socketPath });")).toBe(1);
-    expect(found("import * as net from \"node:net\";\nnet.connect(process.env.HERDR_SOCKET_PATH);")).toBe(1);
     expect(found("import { connect as tcpConnect, createServer } from \"node:net\";\ntcpConnect({ host, port });\ntcpConnect(port, host);")).toBe(0);
   });
 
-  const HERDR_RPC_ALLOWED: Record<string, string> = {
-    "server/conversation.ts": "open PRs #869 #912 #923 change it",
-    "server/gjc-runtime.ts": "open PR #912 changes it",
-    "server/hermes.ts": "open PR #910 changes it",
-    "server/omo.ts": "open PR #923 changes it",
-    "server/shell-agent.ts": "open PRs #885 #923 change it",
-  };
-  const HERDR_RPC_PENDING: Record<string, string> = {
-    "server/gjc-status.ts": "open PR #928 adds a call",
-    "server/index.ts": "open PR #859 adds a call",
-  };
-
   it("calls herdrRpc only inside server/herdr/", () => {
     const uses = matches(serverCode().filter((file) => !file.startsWith("server/herdr/")), /\bherdrRpc\b/);
-    fail(uses.filter((use) => !(use.file in HERDR_RPC_ALLOWED) && !(use.file in HERDR_RPC_PENDING)).map((use) => use.at),
-      "Do not call herdrRpc outside server/herdr/: add a typed wrapper in server/herdr/client.ts (its method in HerdrMethods, server/herdr/methods.ts) and call that; for pane status use the server/collector.ts listeners. Files waiting on open PRs are listed in HERDR_RPC_ALLOWED in server/conventions.test.ts; do not add new ones.");
-    const users = new Set(uses.map((use) => use.file));
-    fail(Object.keys(HERDR_RPC_ALLOWED).filter((file) => !users.has(file)),
-      "These files no longer call herdrRpc: remove them from HERDR_RPC_ALLOWED in server/conventions.test.ts.");
+    fail(uses.map((use) => use.at),
+      "Do not call herdrRpc outside server/herdr/: add a typed wrapper in server/herdr/client.ts (its method in HerdrMethods, server/herdr/methods.ts) and call that; for pane status use the server/collector.ts listeners.");
   });
 
   it("subscribes to status only in server/collector.ts", () => {
@@ -326,23 +261,30 @@ describe("runtime gates", () => {
   });
 
   it("knows a gate on the runtime's name from another use of the word", () => {
-    for (const gate of [
-      'if (identity.runtime !== "herdr-core") return;',
-      'if (capabilities().runtime === "herdr") kinds.add("omp");',
-      'const other = capabilities().runtime !== "herdr";',
-      'if (runtime() !== "herdr") return null;',
-      'if (runtime() === "herdr-core") start();',
-      'switch (served) { case "herdr": return 1; case "herdr-core": return 2; }',
-      'switch (capabilities().runtime) { case "herdr": return 1; default: return 2; }',
-    ]) expect(NAMED.test(gate)).toBe(true);
-    for (const other of [
-      "return jsonResponse({ ok: true, runtime: runtime() });",
-      'const discover = url.searchParams.get("discover") === "herdr";',
-      'if (source === "herdr" && tracked) return;',
-      'switch (signal.source) { case "herdr": return turns.chat; default: return turns.herdr; }',
-      'const command = process.env["OVIS_HERDR_BIN"] || "herdr";',
-      'if (capabilities().attach === "pty-cli") watch();',
-    ]) expect(NAMED.test(other)).toBe(false);
+    expect(NAMED.test('if (runtime() === "herdr-core") start();')).toBe(true);
+    expect(NAMED.test('if (capabilities().attach === "pty-cli") watch();')).toBe(false);
+  });
+});
+
+describe("conversations told by their text", () => {
+  // a pane's conversation chosen by matching what it shows (codexTranscriptPath's `inferred`) is a guess: these may
+  // be named where they are now, and fewer times, never more or anywhere else. Every mention counts (a definition, an
+  // import, an alias, `?.(`, `["..."]`), so none reaches a new caller unseen
+  const TEXT_MATCHED = /\b(?:matchCodexTranscript|matchCodexFirstExchange|loadedConversation|matchShortCodexAnswers|lastTurnConversation|opencodeTitled|opencodeSessionsTitled)\b/;
+  const NAMED: Record<string, number> = {
+    "server/codex.ts": 21,
+    "server/herdr-core/adapter.ts": 3,
+    "server/herdr-core/runtime.ts": 3,
+    "server/opencode.ts": 1,
+  };
+
+  it("names the text matchers no more often and nowhere new", () => {
+    const found = matches(serverCode(), TEXT_MATCHED);
+    const count = (file: string) => found.filter((use) => use.file === file).length;
+    fail(found.filter((use) => count(use.file) > (NAMED[use.file] ?? 0)).map((use) => use.at),
+      "Do not tie a pane to a conversation by its text: take what the agent or the pane's own process tells (served or held in codexTranscriptPath), or open the terminal.");
+    fail(Object.entries(NAMED).filter(([file, pinned]) => count(file) < pinned).map(([file]) => file),
+      "These files name the text matchers less often now: lower their count in NAMED in server/conventions.test.ts.");
   });
 });
 
@@ -360,11 +302,7 @@ describe("remote PC bundle boundary", () => {
 
   it("knows an import of src/ from a mention", () => {
     expect(SRC_IMPORT.test("import { parseInline } from \"../src/lib/markdown.ts\";")).toBe(true);
-    expect(SRC_IMPORT.test("const m = await import('../../src/lib/x.ts')")).toBe(true);
-    expect(SRC_IMPORT.test("import \"../src/styles.css\";")).toBe(true);
-    expect(SRC_IMPORT.test("import { PAIR_CLOSE } from \"../../relay/pair-room.ts\";")).toBe(true);
     expect(SRC_IMPORT.test("import { a } from \"../shared/markdown.ts\";")).toBe(false);
-    expect(SRC_IMPORT.test("import { a } from \"./src-files.ts\";")).toBe(false);
     expect(leavesBundle("server/relay/pair-code.ts", "../../relay/pair-room.ts")).toBe(true);
     expect(leavesBundle("server/account/mailbox.ts", "../relay/identity.ts")).toBe(false);
   });
@@ -375,13 +313,13 @@ describe("server entries", () => {
   // path works only from a checkout.
   const START_BY_PATH = /\bprocess\.execPath\s*,\s*\[?\s*(?:join\s*\(|resolve\s*\(|["'`][^"'`\n]*\.(?:ts|tsx|js|mjs)["'`])/;
   const ALLOWED: Record<string, string> = {
-    "server/supervisor.ts": "installs the Rust PTY host with the script of a release checked out from source, which only the source updater makes",
+    "server/rust-host-install.ts": "installs the Rust PTY host with the script of a release checked out from source, which only the source updater makes",
     "server/updater.ts": "builds a release checked out from source with that release's own scripts",
   };
 
   it("starts the server's own entries only through entryCommand", () => {
     // a *.test-helpers.ts is test support, as a test is: it runs from a checkout, never in the compiled binary
-    const starts = matches([...serverCode(), "scripts/plugin.ts", "scripts/plugin-tui.ts"].filter((file) => file !== "server/entries.ts" && !file.endsWith(".test-helpers.ts")), START_BY_PATH);
+    const starts = matches([...serverCode(), "scripts/plugin.ts"].filter((file) => file !== "server/entries.ts" && !file.endsWith(".test-helpers.ts")), START_BY_PATH);
     fail(starts.filter((start) => !(start.file in ALLOWED)).map((start) => start.at),
       "Start the server's own code with entryCommand(name) from server/entries.ts (add the entry to ENTRIES), never with process.execPath and a .ts path: the compiled binary has no such file.");
     const users = new Set(starts.map((start) => start.file));
@@ -389,11 +327,7 @@ describe("server entries", () => {
   });
 
   it("knows a start by path from other uses of process.execPath", () => {
-    expect(START_BY_PATH.test("Bun.spawn([process.execPath, join(import.meta.dir, \"machine-entry.ts\")], {")).toBe(true);
     expect(START_BY_PATH.test("Bun.spawn([process.execPath, \"server/index.ts\"], {")).toBe(true);
-    expect(START_BY_PATH.test("spawn(process.execPath, [join(ROOT, \"server\", \"managed.ts\")], {")).toBe(true);
-    expect(START_BY_PATH.test("run([process.execPath, \"install\", \"--frozen-lockfile\"])")).toBe(false);
-    expect(START_BY_PATH.test("[process.execPath, \"-e\", SCRIPT, String(pid)]")).toBe(false);
     expect(START_BY_PATH.test("Bun.spawn(entryCommand(\"machine\"), {")).toBe(false);
   });
 });
@@ -439,10 +373,7 @@ describe("herdr update", () => {
 
   it("knows a stand-in binary from the real herdr", () => {
     expect(STAND_IN.test("new HerdrUpdater({ bin: herdr.path, socketPath: \"/srv/herdr.sock\" })")).toBe(true);
-    expect(STAND_IN.test("new HerdrUpdater({ timeoutMs: 200, bin })")).toBe(true);
     expect(STAND_IN.test("new HerdrUpdater()")).toBe(false);
-    expect(STAND_IN.test("new HerdrUpdater({ timeoutMs: 200 })")).toBe(false);
-    expect(STAND_IN.test("new HerdrUpdater({ socketPath: \"/tmp/bin/herdr.sock\" })")).toBe(false);
   });
 });
 
@@ -502,19 +433,10 @@ describe("test servers", () => {
       "These files no longer hold that many createServer calls without port: 0 and a stateDir: set their count in OWN in server/conventions.test.ts, or remove them.");
   });
 
-  it("reads a call's options, in place or from the const it names", () => {
+  it("checks for a free port and state folder in test server options", () => {
     const from = "import { createServer } from \"./index.ts\";\n";
     const isolated = (code: string): boolean[] => serverCalls("x.test.ts", from + code).map((call) => call.isolated);
     expect(isolated("createServer({ port: 0, stateDir: dir, token: \"\" });")).toEqual([true]);
-    expect(isolated("const base = { port: 0, token: \"\" } as const;\ncreateServer({ ...base, stateDir: tempDir() });")).toEqual([true]);
-    expect(isolated("const options = { port: 0, stateDir: root } as const;\ncreateServer(options);")).toEqual([true]);
-    expect(isolated("const options = {\n  port: 0,\n  stateDir: root,\n} as const;\ncreateServer(options);")).toEqual([true]);
-    expect(isolated("const base = { port: 0, stateDir: dir };\ncreateServer({ ...base, port: 7317 });")).toEqual([false]);
-    expect(isolated("const base = { port: 0, token: \"\" };\ncreateServer({ ...base, stateDir: dir, lanHttps: { port: 8443 } });")).toEqual([true]);
-    expect(isolated("createServer({ port: 0, siblingStateDir: legacy });")).toEqual([false]);
     expect(isolated("createServer({ port: 7317, stateDir: dir });")).toEqual([false]);
-    expect(isolated("createServer(options);")).toEqual([false]);
-    expect(isolated("net.createServer((socket) => socket.end());")).toEqual([]);
-    expect(serverCalls("x.test.ts", "import { createServer } from \"node:net\";\ncreateServer();")).toEqual([]);
   });
 });

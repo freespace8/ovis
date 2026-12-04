@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordDesktopListener } from "../../../server/desktop-listener.ts";
-import { processStartSync } from "./children.ts";
+import { processStartSync } from "../../../shared/desktop-process.ts";
 import { commandState, installCommand, launcherText, PROFILE_LINE, shellPath, writeLauncher, type CommandHost, type LauncherPlaces } from "./terminalCommand.ts";
 
 // these run the launcher with sh and make POSIX links in a real folder: a Windows host has neither, and runs the Windows cases
@@ -71,9 +71,9 @@ describe.skipIf(WINDOWS_HOST)("the launcher on a Mac or Linux", () => {
       .map((line) => line.replace(" OVIS_DESKTOP_COMMAND_RECORD ", " ")).join("\n"), { mode: 0o755 });
     expect((await runLauncher(legacy, ["status"], env)).code).toBe(1);
     expect(requests).toBe(0);
-    expect((await runLauncher(launcher, ["tui", "--help"], env)).code).toBe(0);
+    expect((await runLauncher(launcher, ["status", "--help"], env)).code).toBe(0);
     rmSync(at.desktopJson);
-    expect((await runLauncher(launcher, ["tui", "--help"], env)).code).toBe(0);
+    expect((await runLauncher(launcher, ["status", "--help"], env)).code).toBe(0);
   });
 
   it("uses the desktop port only after the recorded server is ready and still has the recorded start time", async () => {
@@ -108,12 +108,12 @@ describe.skipIf(WINDOWS_HOST)("the launcher on a Mac or Linux", () => {
     expect(requests).toBe(before);
   });
 
-  it("passes the desktop app's chosen core session to ovis tui, not the shell's", async () => {
+  it("passes the desktop app's chosen core session to ovis commands, not the shell's", async () => {
     const dir = folder();
     const at = { ...places(dir, null), coreSession: "desktop-work" };
     writeFileSync(at.desktopJson, JSON.stringify({ port: 49152, server: null }));
     const file = writeLauncher(join(dir, "cli"), "linux", at);
-    const { code, out } = await runLauncher(file, ["tui"], { HC_SESSION: "shell-work" });
+    const { code, out } = await runLauncher(file, ["status"], { HC_SESSION: "shell-work" });
     expect(code).toBe(0);
     expect(out).toContain("HC_SESSION=desktop-work\n");
   });

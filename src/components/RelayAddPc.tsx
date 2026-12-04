@@ -8,7 +8,7 @@ import { callNative, hasNativeMethod, hasNativePlugin } from "../lib/nativeApp.t
 import { ACCOUNT_PROVIDERS } from "../lib/account/store.ts";
 import { isLoopbackHost, tailnetHost } from "../lib/phone.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
-import { deviceOffline } from "../lib/useOffline.ts";
+import { confirmOffline, navigatorOffline } from "../lib/useOffline.ts";
 
 /** The phone app's QR scanner (@capacitor/barcode-scanner, app/package.json) and its SSH screen (Android's OvisSsh). */
 const SCANNER = "CapacitorBarcodeScanner";
@@ -98,15 +98,15 @@ export function openFailureText(t: Translate, url: URL, code: string | undefined
   const tailscale = tailnetHost(url.hostname.replace(/^\[|\]$/g, "")) ? ` ${t("This is a Tailscale address, and Tailscale may be off on this phone: turn it on in the Tailscale app.")}` : "";
   switch (code) {
     case "cancelled": return "";
-    case "not-ovis": return t("{host} answered{status}, but it is not Ovis: another web server, or herdr itself, which the app cannot open. Open the address Ovis shows under Settings → Devices and PCs → Add a connection on the PC.", { host, status: /^HTTP \d{3}$/.test(message) ? ` (${message})` : "" });
+    case "not-ovis": return t("{host} answered{status}, but it is not Ovis: another web server, or herdr itself, which the app cannot open. Open the address Ovis shows under Settings → PCs & devices on the PC.", { host, status: /^HTTP \d{3}$/.test(message) ? ` (${message})` : "" });
     case "refused": {
-      const said = t("{host} refused the connection: nothing listens there. Ovis has to run on the PC (herdr alone is not enough), and by default it listens only on the PC itself (127.0.0.1). Open the address Ovis shows under Settings → Devices and PCs → Add a connection on the PC.", { host });
+      const said = t("{host} refused the connection: nothing listens there. Ovis has to run on the PC (herdr alone is not enough), and by default it listens only on the PC itself (127.0.0.1). Open the address Ovis shows under Settings → PCs & devices on the PC.", { host });
       return isLoopbackHost(url.hostname) ? `${said} ${t("On a phone, localhost and 127.0.0.1 are the phone itself, not your PC.")}` : said;
     }
     case "timeout": return (homeHost(url.hostname)
       ? t("{host} did not answer within {seconds} seconds. The PC may be off, or out of this phone's reach: a home network address does not open over mobile data or another Wi-Fi, and a firewall on the PC can block the port.", { host, seconds: ANSWER_SECONDS })
       : t("Nothing came back from {host} within {seconds} seconds. The server may be down, or this phone's connection (or a VPN on it) may not reach it.", { host, seconds: ANSWER_SECONDS })) + tailscale;
-    case "unknown-host": return t("{name} was not found. Check the name, or open the address Ovis shows under Settings → Devices and PCs → Add a connection on the PC.", { name: url.hostname }) + tailscale;
+    case "unknown-host": return t("{name} was not found. Check the name, or open the address Ovis shows under Settings → PCs & devices on the PC.", { name: url.hostname }) + tailscale;
     // Android: no route to the host, or a network that cannot reach it (PCStore.failureKind)
     case "no-answer": return t("This phone has no way to {host} right now: the PC may be off, or this phone's network (mobile data, another Wi-Fi, or a VPN) does not reach it.", { host }) + tailscale;
     // a reason this page does not know, or none: the app's own words are not the person's language, so none of them
@@ -114,7 +114,7 @@ export function openFailureText(t: Translate, url: URL, code: string | undefined
   }
 }
 
-/** What opening a PC says while this device has no network (deviceOffline): the phone app's words name the phone. */
+/** What opening a PC says while this device has no network (confirmOffline): the phone app's words name the phone. */
 export function offlineOpenText(t: Translate): string {
   return hasNativePlugin(SHELL) ? t("Connect this phone to the internet to open the PC.") : t("Connect this device to the internet to open the PC.");
 }
@@ -129,6 +129,18 @@ function pcPage(url: URL): string | null {
   const signIn = url.hash.startsWith("#sign-in=") && (ACCOUNT_PROVIDERS as readonly string[]).includes(url.hash.slice("#sign-in=".length));
   if (url.hash !== "" && !signIn && !url.hash.startsWith("#offer=")) return null;
   return url.origin + serverScopePath(serverId) + url.hash;
+}
+
+/** the user code of an account service's link page, as a PC's sign-in checks it (lib/account/deviceSignIn.ts) */
+const USER_CODE = /^[A-Z0-9-]{4,16}$/;
+
+/**
+ * Whether `url` is an account service's link page with a sign-in's code, `/link?code=<code>` on any origin (the
+ * service this build names, staging, or one it has none of): the QR code a PC shows while it signs in, which a
+ * phone's camera opens, never a PC. The app's own page reads it the same way (app/web/shell.js `signInCode`).
+ */
+export function signInCode(url: URL): boolean {
+  return url.pathname === "/link" && [...url.searchParams.keys()].join() === "code" && USER_CODE.test(url.searchParams.get("code") ?? "");
 }
 
 /** One way to add a PC, as a card: its icon, what it is and where it takes the person. */
@@ -283,14 +295,15 @@ export function useAddressOpen(view = "page") {
     const deadline = setTimeout(() => {
       if (attempt?.id !== id) return;
       stopAttempt();
-      setOutcome(deviceOffline() ? { view, kind: "error", text: offlineOpenText(t) } : { view, kind: "error", text: openFailureText(t, url, "timeout", ""), ...more });
+      void confirmOffline().then((offline) => setOutcome(offline ? { view, kind: "error", text: offlineOpenText(t) } : { view, kind: "error", text: openFailureText(t, url, "timeout", ""), ...more }));
     }, OPEN_WAIT_MS);
-    void callNative(SHELL, "open", { url: url.href, check: true }).then(() => undefined, (cause: unknown) => {
+    void callNative(SHELL, "open", { url: url.href, check: true }).then(() => undefined, async (cause: unknown) => {
       if (attempt?.id !== id) return;
       const code = typeof (cause as { code?: unknown } | null)?.code === "string" ? (cause as { code: string }).code : undefined;
+      if (code === "cancelled") return;
       // the network went away under the open: that is why, whatever the address answered
-      const said = code === "cancelled" ? "" : deviceOffline() ? offlineOpenText(t) : openFailureText(t, url, code, cause instanceof Error ? cause.message : String(cause));
-      if (said !== "") setOutcome({ view, kind: "error", text: said, ...(deviceOffline() ? {} : more) });
+      const offline = await confirmOffline();
+      setOutcome(offline ? { view, kind: "error", text: offlineOpenText(t) } : { view, kind: "error", text: openFailureText(t, url, code, cause instanceof Error ? cause.message : String(cause)), ...more });
     }).finally(() => {
       clearTimeout(deadline);
       if (attempt?.id === id) setAttempt(null);
@@ -303,12 +316,24 @@ export function useAddressOpen(view = "page") {
    * checks it is Ovis first (HerdrShell.open, app/web/connect.js), a browser goes there; anything else says so. In the app
    * one opens at a time: while one opens, another tap waits; one still asking about Tailscale gives way to the new one.
    * `askTailscale`: a saved Tailscale PC, which asks the app first whether Tailscale is on. With no network on this
-   * device nothing opens, and it says so (offlineOpenText), never why the address did not answer. `other`: the same PC by
-   * another way it is saved by, which an open that fails or is refused (Tailscale off) offers by name.
+   * device nothing opens, and it says so (offlineOpenText), never why the address did not answer: while the device says
+   * so, the account service is asked first (confirmOffline), and an answer goes on with this same open. `other`: the
+   * same PC by another way it is saved by, which an open that fails or is refused (Tailscale off) offers by name.
    */
   const take = (url: URL | null, options: { readonly askTailscale?: boolean; readonly other?: OtherWay } = {}): void => {
     if (url === null) { setError(t("That is not an http or https address.")); return; }
-    if (deviceOffline()) { clearOutcome(); setError(offlineOpenText(t)); return; }
+    // known without the network: said before an offline device is told to connect
+    if (signInCode(url)) { clearOutcome(); setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
+    if (navigatorOffline()) {
+      void confirmOffline().then((offline) => {
+        if (!live.current) return;
+        if (offline) { clearOutcome(); setError(offlineOpenText(t)); } else go(url, options);
+      });
+      return;
+    }
+    go(url, options);
+  };
+  const go = (url: URL, options: { readonly askTailscale?: boolean; readonly other?: OtherWay }): void => {
     const offer = url.hash.startsWith("#offer=");
     if (url.origin === window.location.origin) {
       const page = pcPage(url);
@@ -334,9 +359,12 @@ export function useAddressOpen(view = "page") {
       if (attempt?.id !== id) return;
       if (!on) { setAttempt(null); setOutcome({ view, kind: "tailscale-off", ...(options.other ? { other: options.other } : {}) }); return; }
       // the network went away while the app was asked: this attempt ends there, opening nothing
-      if (deviceOffline()) { setAttempt(null); setOutcome({ view, kind: "error", text: offlineOpenText(t) }); return; }
-      setAttempt({ id, host: url.host, phase: "opening", view });
-      openNow(url, id, options.other);
+      void confirmOffline().then((offline) => {
+        if (attempt?.id !== id) return;
+        if (offline) { setAttempt(null); setOutcome({ view, kind: "error", text: offlineOpenText(t) }); return; }
+        setAttempt({ id, host: url.host, phase: "opening", view });
+        openNow(url, id, options.other);
+      });
     });
   };
   /** `run` with what a scan (or its failure) answers, only while this opener is still on the page */

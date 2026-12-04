@@ -1,3 +1,5 @@
+import { RENDER_PATH } from "./render-host.ts";
+
 export const DEFAULT_ACCOUNT_SERVICE = "https://account.ovis.sh";
 export const accountServiceOff = (value: string): boolean => value.trim().toLowerCase() === "off";
 
@@ -21,9 +23,8 @@ export const REVALIDATE = "no-cache";
  *   app evaluates a string, and there is no inline handler attribute. This is the
  *   directive that matters: KaTeX output and the agent marks are the two places that put
  *   third-party HTML into the page. `'wasm-unsafe-eval'` lets the page compile WebAssembly
- *   and nothing else (no eval, no string to script): the terminal's sixel decoder
- *   (@xterm/addon-image, Settings -> Pictures in the terminal) and libghostty-vt (which draws
- *   every terminal) are modules bundled in the app.
+ *   and nothing else (no eval, no string to script). The bundled libghostty-vt module
+ *   draws the terminal and its inline images.
  * - `style-src 'self' 'unsafe-inline'`: inline style attributes are how measured layout
  *   reaches the DOM (AgentPicker, RowMenu, Droplet, UsageMeters), and KaTeX writes one on
  *   every expression it cannot render. It is also load-bearing for the terminal itself:
@@ -143,3 +144,34 @@ export const pagePolicy = (mediaSource: string | null): string => [
   "form-action 'none'",
   "frame-ancestors 'self'",
 ].join("; ");
+
+/**
+ * The two policies a dist-shell's `_headers` gives (scripts/shell-build.ts shellHeaders): `page` on every path,
+ * `render` alone on a PC's render host, the first detached there. Read from the copy served, so the Android app
+ * (app/scripts/bundled-shell.ts) and the regional copy (relay/shell-mirror.ts) send what Pages sends for that very
+ * copy; anything else in that place throws.
+ */
+export function shellPoliciesOf(headers: string): { page: string; render: string } {
+  const blocks = new Map<string, string[]>();
+  let path: string | null = null;
+  for (const line of headers.split("\n")) {
+    if (line.trim() === "" || line.startsWith("#")) { path = null; continue; }
+    if (!/^\s/.test(line)) { path = line.trim(); blocks.set(path, []); continue; }
+    if (path !== null) blocks.get(path)!.push(line.trim());
+  }
+  const policy = (lines: string[] | undefined) => lines?.filter((line) => line.startsWith("Content-Security-Policy:")).map((line) => line.slice("Content-Security-Policy:".length).trim()) ?? [];
+  const page = policy(blocks.get("/*"));
+  const render = policy(blocks.get(RENDER_PATH));
+  if (page.length !== 1 || !page[0]) throw new Error("the dist-shell's _headers gives no one Content-Security-Policy for /*");
+  if (render.length !== 1 || !render[0] || !blocks.get(RENDER_PATH)?.includes("! Content-Security-Policy")) {
+    throw new Error(`the dist-shell's _headers gives ${RENDER_PATH} no policy of its own`);
+  }
+  return { page: page[0], render: render[0] };
+}
+
+/**
+ * Where the regional copy keeps those two policies, beside the files it serves: relay/shell-mirror.ts writes them
+ * from the copy's `_headers`, and its Caddy site (scripts/shell-build.ts shellCaddyfile) reads them on every answer,
+ * so a policy changes there with the copy, as it does on Pages.
+ */
+export const SHELL_POLICY_FILES = { page: ".policy-page", render: ".policy-render" } as const;

@@ -96,10 +96,16 @@ const { code: _code, ...offer } = decodeOffer((await offered.json() as { url: st
 await service.fetch(new Request(`${ACCOUNT_SERVICE}/v1/pcs/${offer.server_id}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
   body: JSON.stringify({ label: "Desk", public_key: bytesToHex(importPublicKey(offer.server_public_key)), relay: offer.relay }) }));
 assert.equal((await b.context.services.accountMailbox.readSnapshot())?.committed, true);
-// a PC of the account that is never on: its relay route answers nobody
+await b.context.services.accountMailbox.pull();
+assert.ok(service.pcs(ACCOUNT).find((pc) => pc.server_id === offer.server_id)?.last_seen_at, "Desk checked in after being listed");
+// Away checked in before going offline; its relay route no longer answers.
 const awayKey = randomBytes(32);
-await service.fetch(new Request(`${ACCOUNT_SERVICE}/v1/pcs/${deriveServerId(awayKey)}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
+const awayId = deriveServerId(awayKey);
+await service.fetch(new Request(`${ACCOUNT_SERVICE}/v1/pcs/${awayId}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
   body: JSON.stringify({ label: "Away", public_key: bytesToHex(awayKey), relay: offer.relay }) }));
+const awayEntry = service.pcs(ACCOUNT).find((pc) => pc.server_id === awayId);
+assert.ok(awayEntry, "Away is listed in the account");
+awayEntry.last_seen_at = new Date(Date.now() - 30 * 60_000).toISOString();
 
 const aState = stateDir();
 // one host in A's ssh config: the relay tab lists it with Add, which opens Add PC for it
@@ -179,7 +185,7 @@ async function accountWindow(browser: Browser, pageErrors: string[], relation: "
 
 async function openRelayTab(page: Page, expected = "This PC is in an account. Add PCs from your account.") {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await openSettingsPage(page, "Devices and PCs");
+  await openSettingsPage(page, "PCs & devices");
   await page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
   await sheet.locator('.connect-tabs [data-tab="relay"]').click();
@@ -195,7 +201,7 @@ async function openRelayTab(page: Page, expected = "This PC is in an account. Ad
 const accountRow = (page: Page, name: string) => page.locator(`.account-pc-group[aria-label="PC ${name}"]`);
 
 async function opened(page: Page, name: string): Promise<void> {
-  const selected = page.locator(`.machine-title[aria-current="true"][title="${name}"]`);
+  const selected = page.locator(`section.machine-group[aria-label="PC ${name}"] .machine-title[aria-current="true"]`);
   const setup = page.locator("dialog.machine-dialog[open]");
   await selected.or(setup).first().waitFor();
   assert.equal(await setup.count(), 0, `${name} opens with no SSH setup dialog`);
@@ -218,11 +224,11 @@ try {
   const adding = await accountWindow(browser, pageErrors);
   // signed in, with nothing opened: the sidebar lists the account's PCs that are not in this app yet
   const away = accountRow(adding.page, "Away");
-  await away.getByText("Can't reach the PC: it may be off", { exact: true }).waitFor({ timeout: 30_000 });
+  await away.getByText("The PC is not answering", { exact: true }).waitFor({ timeout: 30_000 });
   const deskRow = accountRow(adding.page, "Desk");
   const request = await remotePrompt(); // the sidebar starts the ready PC once, without an Add button
   assert.equal(await deskRow.getByRole("button").count(), 0);
-  assert.equal(await away.locator(`.machine-dot[title="Can't reach the PC: it may be off"]`).count(), 1);
+  assert.equal(await away.locator(`.machine-dot[title="The PC is not answering"]`).count(), 1);
   assert.equal(await adding.page.locator(".settings-dialog, .connect-phone-dialog").count(), 0, "the sidebar starts without opening settings");
   await shot(adding.page, "sidebar");
   const approve = await approver();
@@ -237,7 +243,7 @@ try {
   await shot(adding.page, "after-add");
 
   const connecting = await accountWindow(browser, pageErrors);
-  assert.equal(await connecting.page.locator('.machine-title[aria-current="true"][title="Desk"]').count(), 0, "a new window starts on another PC");
+  assert.equal(await connecting.page.locator('section.machine-group[aria-label="PC Desk"] .machine-title[aria-current="true"]').count(), 0, "a new window starts on another PC");
   // nothing that admits a device by itself is made as the tab opens: no relay offer, no relay code, no pairing code
   const made: string[] = [];
   connecting.page.on("request", (request) => {
@@ -245,8 +251,8 @@ try {
     if (request.method() === "POST" && ["/api/relay/offer", "/api/relay/code", "/api/devices/pair/start"].includes(path)) made.push(path);
   });
   const mine = await openRelayTab(connecting.page);
-  // signed in to this PC's own account in this PC's own window, the top is laid out as the Tailscale tab's: the account QR
-  // code (as on main), its six digits only on a press beside it, then the signed-in line; the account's PCs are in the sidebar
+  // signed in to this PC's own account in this PC's own window, the top is the phone part: the account QR code (as on
+  // main), its six digits only on a press beside it, then the signed-in line; the account's PCs are in the sidebar
   assert.equal(await mine.getByRole("button", { name: "Add from account", exact: true }).count(), 0, "no prompt");
   assert.equal(await mine.getByText("Your account's PCs", { exact: true }).count(), 0, "the relay tab lists no account PCs");
   const phonePart = mine.getByTestId("connect-phone-scan");
@@ -304,7 +310,7 @@ try {
       await first.waitFor();
       assert.equal(await first.isEnabled(), true);
       // signing in on this PC, already in that account, leaves nothing to add: Add a connection closes, and Settings stays
-      // on Devices and PCs with the account and its PCs
+      // on PCs & devices with the account and its PCs
       const settings = page.locator(".settings-dialog");
       const awayInSettings = settings.locator(".my-pcs .devices-row .settings-label").filter({ hasText: /^Away/ });
       assert.equal(await awayInSettings.count(), 0, "signed out, Settings lists no PC of the account");
@@ -317,7 +323,7 @@ try {
       await page.locator(".connect-phone-dialog").waitFor({ state: "detached" });
       await settings.locator('[data-section="account"]').getByRole("button", { name: "Sign out of GitHub", exact: true }).waitFor();
       await awayInSettings.waitFor();
-      assert.equal(await settings.locator('[data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).isVisible(), true, "Settings is still on Devices and PCs");
+      assert.equal(await settings.locator('[data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).isVisible(), true, "Settings is still on PCs & devices");
       await shot(page, "signed-in-settings");
     } else {
       // signed in to another account than this PC's (owner #25): the sign-in buttons alone, so the right one can be picked;

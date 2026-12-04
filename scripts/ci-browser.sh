@@ -61,7 +61,6 @@ run_script scripts/machine-events-browser-regression.ts
 run_script scripts/workspace-rows-regression.ts
 run_script scripts/pending-pane-switch-regression.ts
 run_script scripts/lan-exposure-notice-regression.ts
-run_script scripts/terminal-dispose-browser-qa.ts
 run_script scripts/herdr-restart-regression.ts
 run_script scripts/sticky-modifiers-regression.ts
 run_script scripts/terminal-switch-regression.ts
@@ -98,6 +97,8 @@ run_script scripts/link-menu-demo-regression.ts
 run_script scripts/external-link-tab-regression.ts
 run_script scripts/key-bar-customization-demo-regression.ts
 run_script scripts/key-bar-hold-repeat-regression.ts
+run_script scripts/key-bar-pinned-history-regression.ts
+run_script scripts/key-bar-input-paths-regression.ts
 run_script scripts/settings-pages-demo-regression.ts
 run_script scripts/settings-palette-search-demo-regression.ts
 run_script scripts/settings-rows-demo-regression.ts
@@ -105,6 +106,10 @@ run_script scripts/settings-segmented-demo-regression.ts
 run_script scripts/ideal-state-idle-regression.ts
 run_script scripts/agent-entry-points-demo-regression.ts
 run_script scripts/agents-sign-in-demo-regression.ts
+run_script scripts/agent-built-in-browser-tool-demo-regression.ts
+run_script scripts/server-browser-cards-demo-regression.ts
+run_script scripts/server-browser-download-demo-regression.ts
+run_script scripts/browser-attach-regression.ts
 run_script scripts/setup-dialog-demo-regression.ts
 run_script scripts/setup-row-demo-regression.ts
 run_script scripts/interface-font-demo-regression.ts
@@ -123,9 +128,6 @@ run_script scripts/relay-direct-demo-regression.ts
 run_script scripts/relay-join-browser-qa.ts
 run_script scripts/relay-qa-teardown-regression.ts
 run_script scripts/relay-device-indexeddb-regression.ts
-run_script scripts/account-list-seal-browser-qa.ts
-run_script scripts/account-list-device-browser-qa.ts
-run_script scripts/account-list-gossip-browser-qa.ts
 run_script scripts/install-hint-demo-regression.ts
 run_script scripts/device-security-demo-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
@@ -145,6 +147,7 @@ run_script scripts/conversation-search-browser-qa.ts
 run_script scripts/conversation-search-demo-regression.ts
 run_script scripts/chat-gjc-streaming-browser-qa.ts
 run_script scripts/chat-scroll-padding-regression.ts
+run_script scripts/chat-hold-visible-row-regression.ts
 run_script scripts/chat-selection-copy-regression.ts
 run_script scripts/chat-fallback-browser-qa.ts
 run_script scripts/grok-chat-browser-qa.ts
@@ -201,6 +204,7 @@ run_script scripts/chat-tool-paths-demo-regression.ts
 run_script scripts/chat-list-markers-demo-regression.ts
 run_script scripts/chat-request-details-demo-regression.ts
 run_script scripts/chat-svg-figures-demo-regression.ts
+run_script scripts/chat-mermaid-remount-demo-regression.ts
 run_script scripts/chat-math-demo-regression.ts
 run_script scripts/terminal-paste-insert-demo-regression.ts
 run_script scripts/composer-fit-demo-regression.ts
@@ -214,9 +218,6 @@ run_script scripts/command-outcome-demo-regression.ts
 run_script scripts/chat-outcome-note-browser-qa.ts
 run_script scripts/prompt-card-lifetime-browser-qa.ts
 run_script scripts/sidebar-activity-demo-regression.ts
-run_script scripts/inbox-mode-demo-regression.ts
-run_script scripts/inbox-mode-panes-demo-regression.ts
-run_script scripts/inbox-mode-rail-demo-regression.ts
 run_script scripts/sheet-outside-tap-demo-regression.ts
 run_script scripts/sidebar-filter-demo-regression.ts
 run_script scripts/sidebar-declutter-demo-regression.ts
@@ -227,6 +228,7 @@ run_script scripts/sidebar-split-access-demo-regression.ts
 run_script scripts/sidebar-peek-demo-regression.ts
 run_script scripts/sidebar-heads-demo-regression.ts
 run_script scripts/sidebar-machine-layout-demo-regression.ts
+run_script scripts/sidebar-multi-pc-demo-regression.ts
 run_script scripts/sidebar-machine-removal-demo-regression.ts
 run_script scripts/sidebar-selection-contrast-demo-regression.ts
 run_script scripts/hide-pc-demo-regression.ts
@@ -268,6 +270,7 @@ run_script scripts/machine-dialog-regression.ts
 run_script scripts/machine-conflict-regression.ts
 run_script scripts/relay-pairing-prompt-regression.ts
 run_script scripts/relay-account-pcs-regression.ts
+run_script scripts/unconfirmed-pc-notice-regression.ts
 run_script scripts/relay-first-link-regression.ts
 run_script scripts/relay-second-device-join-regression.ts
 run_script scripts/relay-new-pc-press-regression.ts

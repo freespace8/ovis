@@ -5,6 +5,8 @@ import { handleMachineRequest } from "./machine-api.ts";
 import type { MachineManager } from "./machines.ts";
 
 const asked: (string | null)[] = [];
+/** one byte past REMOTE_LIMITS.proxy */
+const LARGE_DOWNLOAD = 64 * 1024 * 1024 + 1;
 const promptAsked: (string | null)[] = [];
 const PLAN_CARD = { id: "claude-plan:abc", agent: "claude", kind: "plan", title: "Plan", question: "Would you like to proceed?", options: [{ label: "Yes", description: null }], multi_select: false, custom_option_index: null };
 const historyAsked: (string | null)[] = [];
@@ -45,6 +47,8 @@ const remote = Bun.serve({
       return new Response("<script>parent.document.title = 'ran'</script>", { headers: { "content-type": "text/html", "content-security-policy": "script-src *", "x-content-type-options": "sniff" } });
     }
     if (path === "/api/fs/file") return new Response("%PDF-1.7", { headers: { "content-type": "application/pdf" } });
+    // what an agent's tab downloaded may be larger than any answer this server holds (a browser keeps up to 200 MiB)
+    if (path === "/api/browser/results/big") return new Response(new Uint8Array(LARGE_DOWNLOAD), { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename*=UTF-8''big.bin" } });
     if (path === "/api/session") return Response.json({ snapshot: { workspaces: [], tabs: [], panes: [{ pane_id: "w1:p1", workspace_id: "w1", tab_id: "t1", agent: "claude", tokens: { quota: "off · private", eta: "soon" } }], agents: [] } });
     if (path === "/api/sessions/history") {
       historyAsked.push(request.headers.get("authorization"));
@@ -78,7 +82,7 @@ const remote = Bun.serve({
       summaryAsked.push({ search: new URL(request.url).search, authorization: request.headers.get("authorization") });
       return Response.json({ server_time: "2026-11-12T10:00:00.000Z", summaries: { "w1:p1": { role: "assistant", text: "Done.", at: "2026-11-12T09:59:00Z", asked_at: null } } }, { headers: { "cache-control": "no-store" } });
     }
-    if (path === "/api/agent-catalog") {
+    if (path === "/api/agent-catalog" || path === "/api/agents") {
       catalogAsked.push(new URL(request.url).search);
       return Response.json({ platform: "macos", agents: [] });
     }
@@ -136,11 +140,14 @@ it("passes a pane summary request to the PC with its query, for a watching devic
   ]);
 });
 
-it("never has a PC run its shell profile again for a watching device's Check again: the PC sees this server's full token", async () => {
+it("suppresses profile refreshes for watching devices without suppressing them for drivers", async () => {
   const url = "http://127.0.0.1/api/machines/pc1/agent-catalog?recheck=1";
   expect((await handleMachineRequest(new Request(url), manager, undefined, undefined, true)).status).toBe(200);
   expect((await handleMachineRequest(new Request(url), manager, undefined, undefined, false)).status).toBe(200);
-  expect(catalogAsked).toEqual(["", "?recheck=1"]);
+  const agents = "http://127.0.0.1/api/machines/pc1/agents";
+  expect((await handleMachineRequest(new Request(agents), manager, undefined, undefined, true)).status).toBe(200);
+  expect((await handleMachineRequest(new Request(agents), manager, undefined, undefined, false)).status).toBe(200);
+  expect(catalogAsked).toEqual(["?profile-recheck=0", "?recheck=1", "?profile-recheck=0", ""]);
 });
 
 it("never forwards a PC's session history to a watching device, nor a route spelled with a trailing, doubled or encoded slash", async () => {
@@ -220,6 +227,13 @@ it("never asks a PC for a repository's checkouts for a watching device (#2250)",
   const driven = await handleMachineRequest(new Request(url), manager);
   expect([driven.status, JSON.stringify(await driven.json()).includes("SECRET")]).toEqual([200, true]);
   expect(worktreesAsked).toEqual(["/api/worktree/list"]);
+});
+
+it("passes on what an agent's tab of a PC's own browser downloaded as it comes, past the size of an answer held here", async () => {
+  const response = await handleMachineRequest(new Request("http://127.0.0.1/api/machines/pc1/browser/results/big"), manager);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''big.bin");
+  expect((await response.arrayBuffer()).byteLength).toBe(LARGE_DOWNLOAD);
 });
 
 it("forwards conversation images and complete output, while rejecting arbitrary nested paths", async () => {

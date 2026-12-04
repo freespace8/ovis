@@ -1,12 +1,12 @@
 import { afterEach, expect, it, jest, mock, spyOn } from "bun:test";
-import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import * as client from "./herdr/client.ts";
 import { isGjcProcess } from "./gjc-runtime.ts";
-import { catalogLocator } from "./agent-catalog-detect.ts";
-import { agentPathProbe, loginPathProbe, paneShell, parseLoginPath, powershellNativeArgs, shellAgentExecutable, ShellAgentLocator, shellCommandLine, startShellAgent, type LoginPathProbe, type LoginPathResult } from "./shell-agent.ts";
+import { AgentDetector, catalogLocator } from "./agent-catalog-detect.ts";
+import { agentPathProbe, loginPathProbe, paneShell, parseLoginAliases, parseLoginPath, powershellNativeArgs, shellAgentExecutable, ShellAgentLocator, shellCommandLine, startShellAgent, type LoginPathProbe, type LoginPathResult } from "./shell-agent.ts";
 import { descendantArgv, descendantProcesses, parseProcessTable, windowsArgv, windowsProcessTable } from "./windows-processes.ts";
 
 it("tells a pane's shell from the program herdr reports in front", () => {
@@ -197,14 +197,14 @@ it("reads the login PATH between its markers, whatever the profile prints around
  * A login shell that also takes `-i`, as zsh does: `-l` sets the login PATH, `-i` runs `rc` (a
  * .zshrc) and puts gjc's folder in front of it.
  */
-function rcFixture(rc = ":") {
+function rcFixture(rc = ":", shellName = "zsh") {
   const f = fixture();
   const rcBin = join(f.root, "rc bin");
   mkdirSync(rcBin);
   const gjc = join(rcBin, "gjc");
   writeFileSync(gjc, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   unlinkSync(f.gjc);
-  const shell = join(f.root, "interactive-shell");
+  const shell = join(f.root, shellName);
   writeFileSync(shell, [
     "#!/bin/sh",
     "PATH=/usr/bin:/bin",
@@ -258,12 +258,158 @@ it("runs the interactive shell once until asked to read it again, with the marke
   expect(runs()).toHaveLength(4);
 });
 
-it("an interactive shell that outruns its time leaves the login PATH, is not run again for the next lookups, and says why, once", async () => {
+it("finds agents after a shell profile edit without rerunning an unchanged profile (#3731)", async () => {
+  const f = rcFixture('echo x >> "$HOME/rc-runs"; . "$HOME/.zshrc"');
+  const rc = join(f.home, ".zshrc");
+  const bin = join(f.root, "new-agent-bin");
+  mkdirSync(bin);
+  const claude = join(bin, "claude");
+  const omo = join(bin, "omo");
+  for (const agent of [claude, omo]) writeFileSync(agent, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(rc, "");
+  utimesSync(rc, 1, 1);
+  const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").trim().split("\n").length;
+  let clock = 0;
+  const probe = agentPathProbe({ shell: f.shell, env: f.env, rereadGapMs: 0 });
+  const options = { probe, servicePath: f.servicePath, now: () => clock };
+  const locate = catalogLocator(options);
+  const locator = new ShellAgentLocator({ ...options, platform: "linux" });
+  const agents = (checkProfile = true) => Promise.all([locate("claude", checkProfile), locator.executable("omo", checkProfile)]);
+  expect(await agents()).toEqual([null, null]);
+
+  writeFileSync(rc, `export PATH="${bin}:$PATH"\n`);
+  utimesSync(rc, 2, 2);
+  clock += 6_000;
+  expect(await agents()).toEqual([claude, omo]);
+  expect(runs()).toBe(2);
+
+  clock += 61_000;
+  writeFileSync(join(f.home, ".bashrc"), "echo unrelated\n");
+  expect(await agents()).toEqual([claude, omo]);
+  expect(runs()).toBe(2);
+
+  writeFileSync(rc, "");
+  utimesSync(rc, 3, 3);
+  clock += 61_000;
+  expect(await agents(false)).toEqual([claude, omo]);
+  expect(runs()).toBe(2);
+  expect(await agents()).toEqual([null, null]);
+  expect(runs()).toBe(3);
+});
+
+it("detects fish config edits, universal variables and a new conf.d script in XDG_CONFIG_HOME", async () => {
+  const f = rcFixture('. "$XDG_CONFIG_HOME/fish/config.fish"; . "$XDG_CONFIG_HOME/fish/fish_variables"; for file in "$XDG_CONFIG_HOME"/fish/conf.d/*.fish; do [ ! -f "$file" ] || . "$file"; done', "fish");
+  const config = join(f.root, "config");
+  const dir = join(config, "fish");
+  const conf = join(dir, "conf.d");
+  mkdirSync(conf, { recursive: true });
+  const rc = join(dir, "config.fish");
+  const variables = join(dir, "fish_variables");
+  writeFileSync(rc, 'export PATH="/old:$PATH"\n');
+  writeFileSync(variables, "");
+  utimesSync(rc, 1, 1);
+  utimesSync(variables, 1, 1);
+  utimesSync(conf, 1, 1);
+  const probe = agentPathProbe({ shell: f.shell, env: { ...f.env, XDG_CONFIG_HOME: config }, rereadGapMs: 0 });
+  expect((await once(probe)).path?.split(":")).toContain("/old");
+  writeFileSync(rc, 'export PATH="/new:$PATH"\n');
+  utimesSync(rc, 2, 2);
+  expect((await once(probe)).path?.split(":")).toContain("/new");
+  writeFileSync(variables, 'export PATH="/universal:$PATH"\n');
+  utimesSync(variables, 2, 2);
+  expect((await once(probe)).path?.split(":")).toContain("/universal");
+  writeFileSync(join(conf, "agent.fish"), 'export PATH="/snippet:$PATH"\n');
+  utimesSync(conf, 2, 2);
+  expect((await once(probe)).path?.split(":")).toContain("/snippet");
+});
+
+it("does not return an obsolete cache when a profile edit supersedes a locator read", async () => {
+  const f = fixture();
+  const first = Promise.withResolvers<LoginPathResult>();
+  const second = Promise.withResolvers<LoginPathResult>();
+  const firstStarted = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
+  let revision = 0;
+  const probe: LoginPathProbe = Object.assign((_signal: AbortSignal, wanted?: number | null) => {
+    if (wanted === 0) { firstStarted.resolve(); return first.promise; }
+    secondStarted.resolve();
+    return second.promise;
+  }, { profileRevision: async () => revision });
+  const locator = new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe });
+  const prior = locator.executable("gjc");
+  await firstStarted.promise;
+  revision++;
+  const latest = locator.executable("gjc");
+  await secondStarted.promise;
+  // The older read answers first; it was superseded when the newer one started, whatever the order they finish in.
+  first.resolve({ path: null, reason: "obsolete PATH" });
+  second.resolve({ path: f.loginBin });
+  expect(await Promise.all([prior, latest])).toEqual([f.gjc, f.gjc]);
+});
+
+it("finishes a lookup superseded by a refresh queued during profile revision", async () => {
+  const f = fixture();
+  const revision = Promise.withResolvers<number>();
+  const first = Promise.withResolvers<LoginPathResult>();
+  const second = Promise.withResolvers<LoginPathResult>();
+  const firstStarted = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
+  const refreshChecking = Promise.withResolvers<void>();
+  let checks = 0;
+  let runs = 0;
+  const probe: LoginPathProbe = Object.assign(() => {
+    if (++runs === 1) { firstStarted.resolve(); return first.promise; }
+    secondStarted.resolve();
+    return second.promise;
+  }, {
+    profileRevision: () => {
+      if (++checks === 2) refreshChecking.resolve();
+      return revision.promise;
+    },
+  });
+  const locator = new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe });
+  const lookup = locator.executable("gjc");
+  const refresh = locator.refresh();
+  await refreshChecking.promise;
+  revision.resolve(0);
+  await Promise.all([firstStarted.promise, secondStarted.promise]);
+  first.resolve({ path: null, reason: "obsolete PATH" });
+  second.resolve({ path: f.loginBin });
+  await refresh;
+  const next = locator.executable("gjc");
+  // Both probes have answered. A caller still pending at the next event-loop turn is stuck.
+  const pending = new Promise<string>((resolve) => setImmediate(() => resolve("lookup did not settle")));
+  expect(await Promise.race([Promise.all([lookup, next]), pending])).toEqual([f.gjc, f.gjc]);
+});
+
+it("reads an edit that arrives while the interactive shell is still running (#3731)", async () => {
+  const f = rcFixture('. "$HOME/.zshrc"');
+  const rc = join(f.home, ".zshrc");
+  const started = join(f.home, "started");
+  const release = join(f.home, "release");
+  const running = fifo(started);
+  expect(Bun.spawnSync(["mkfifo", release]).exitCode).toBe(0);
+  writeFileSync(rc, 'export PATH="/old:$PATH"; echo ready > "$HOME/started"; read -r _ < "$HOME/release"\n');
+  utimesSync(rc, 1, 1);
+  const probe = agentPathProbe({ shell: f.shell, env: f.env, rereadGapMs: 0, timeoutMs: 5_000 });
+  const first = once(probe);
+  await running;
+  writeFileSync(rc, 'export PATH="/new:$PATH"\n');
+  utimesSync(rc, 2, 2);
+  const second = once(probe);
+  await probe.profileRevision?.();
+  const writer = Bun.spawn(["/bin/sh", "-c", 'echo go > "$1"', "sh", release], { timeout: 3_000 });
+  expect(await writer.exited).toBe(0);
+  expect((await first).path?.split(":")).toContain("/old");
+  expect((await second).path?.split(":")).toContain("/new");
+});
+
+it("an interactive shell that outruns its time leaves the login PATH, is not run again within the gap, and says why, once", async () => {
   const f = rcFixture('echo x >> "$HOME/rc-runs"; sleep 30');
   const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").split("\n").filter(Boolean).length;
   const warn = spyOn(console, "warn").mockImplementation(() => undefined);
   try {
-    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300 });
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300, rereadGapMs: 60_000 });
     expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
     expect(probe.problem()).toContain("timed out after 300 ms");
     expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
@@ -275,6 +421,50 @@ it("an interactive shell that outruns its time leaves the login PATH, is not run
     warn.mockRestore();
   }
 });
+
+it("reads the interactive shell again behind a lookup after a run that timed out, so a slow first start does not hide its agents until a restart", async () => {
+  // slow on its first run only, as nvm's .zshrc can be while a Mac is still starting its apps
+  const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -e "$HOME/warm" ] || { : > "$HOME/warm"; sleep 30; }');
+  const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").split("\n").filter(Boolean).length;
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  const recovered = Promise.withResolvers<void>();
+  const log = spyOn(console, "log").mockImplementation((line: unknown) => { if (String(line).includes("read after an earlier miss")) recovered.resolve(); });
+  try {
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300, rereadGapMs: 0 });
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    expect(probe.problem()).toContain("timed out after 300 ms");
+    // this lookup gets the miss and starts the next run behind it
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    await within(recovered.promise, 5_000, "the interactive shell was not read again");
+    expect(await once(probe)).toEqual({ path: `${f.rcBin}:${f.loginBin}:/usr/bin:/bin` });
+    expect(probe.problem()).toBeNull();
+    expect(runs()).toBe(2);
+  } finally {
+    warn.mockRestore();
+    log.mockRestore();
+  }
+});
+
+it("never holds a lookup up while it reads an always slow interactive shell again", async () => {
+  const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -p "$HOME/retried" ] && echo again > "$HOME/retried"; sleep 30');
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 3_000, rereadGapMs: 0 });
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    const retried = fifo(join(f.home, "retried"));
+    // answered well before the 3 s the retry it starts may take
+    expect(await within(once(probe), 1_500, "the lookup waited for the slow shell")).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    expect(await retried).toBe("again");
+    expect(await within(once(probe), 1_500, "the lookup waited for the slow shell")).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("waits longer for the interactive shell than for the plain login shell's 2 s", async () => {
+  const f = rcFixture("sleep 2.5");
+  expect(await once(agentPathProbe({ shell: f.shell, env: f.env }))).toEqual({ path: `${f.rcBin}:${f.loginBin}:/usr/bin:/bin` });
+}, 20_000);
 
 it("a reread asked for while a run is out gets a run that starts after it, and rereads within the gap share one", async () => {
   const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -e "$HOME/added" ] || return 0 2>/dev/null || exit 0');
@@ -307,6 +497,60 @@ it("never takes a relative PATH entry a .zshrc adds, which would make the server
   expect(await catalogLocator({ probe: loginPathProbe({ shell, env: f.env }), servicePath: () => "/nonexistent" })("gjc")).toBeNull();
 });
 
+it("reads an alias zsh or bash printed as its path, and none that is more than one plain path", () => {
+  const printed = (lines: string[]) => ["__OVIS_ALIASES__", ...lines, "__OVIS_ALIASES_END__"].join("\n");
+  expect(parseLoginAliases(printed([
+    "__OVIS_ALIAS__ claude", "claude=/Users/me/.claude/local/claude",
+    "__OVIS_ALIAS__ codex", "alias codex='~/bin/codex'",
+    "__OVIS_ALIAS__ gemini", "gemini='gemini --yolo'",
+    "__OVIS_ALIAS__ amp", "alias amp='$HOME/bin/amp'",
+    "__OVIS_ALIAS__ kimi", "bash: alias: kimi: not found",
+    "__OVIS_ALIAS__ qwen", "other=/bin/qwen",
+    "__OVIS_ALIAS__ pi", "pi=relative/pi",
+  ]), "/Users/me")).toEqual({ claude: "/Users/me/.claude/local/claude", codex: "/Users/me/bin/codex" });
+  expect(parseLoginAliases(printed(["__OVIS_ALIAS__ codex", "codex='~/bin/codex'"]), "")).toEqual({});
+  expect(parseLoginAliases("__OVIS_ALIAS__ claude\nclaude=/bin/claude\n", "/home/me")).toEqual({});
+});
+
+for (const name of ["bash", "zsh"]) {
+  const shell = Bun.which(name) ?? "";
+  it.skipIf(shell === "" || process.platform === "win32")(`finds an agent ${name} reaches only through an alias as the file it names, never running it (#3727)`, async () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-alias-"));
+    try {
+      const ran = join(home, "ran");
+      for (const file of [".claude/local/claude", "bin/codex", "bin/gemini", "bin/amp"]) {
+        mkdirSync(join(home, file, ".."), { recursive: true });
+        writeFileSync(join(home, file), `#!/bin/sh\necho "$0" >> '${ran}'\n`, { mode: 0o755 });
+      }
+      const rc = "alias claude=~/.claude/local/claude\nalias codex='~/bin/codex'\nalias gemini='~/bin/gemini --yolo'\nalias amp='$HOME/bin/amp'\n";
+      // what a pane's shell reads: zsh's .zshrc, and for bash's login shell .bash_profile
+      writeFileSync(join(home, name === "zsh" ? ".zshrc" : ".bash_profile"), rc);
+      const probe = agentPathProbe({ shell, env: { HOME: home, ZDOTDIR: home, PATH: "/usr/bin:/bin" }, aliases: ["claude", "codex", "gemini", "amp", "kimi"] });
+      const locate = catalogLocator({ probe, servicePath: () => "/nonexistent" });
+      expect(await locate("claude")).toBe(join(home, ".claude/local/claude"));
+      expect(await locate("codex")).toBe(join(home, "bin/codex"));
+      for (const other of ["gemini", "amp", "kimi"]) expect(await locate(other)).toBeNull();
+      expect(locate.alias?.("claude")).toBe(join(home, ".claude/local/claude"));
+      const detector = new AgentDetector({ home, locate });
+      expect(await detector.aliasTarget("claude")).toBe(join(home, ".claude/local/claude"));
+      // a copy on the PATH wins over the alias, as before: that copy is detected and started by name
+      mkdirSync(join(home, "path"), { recursive: true });
+      writeFileSync(join(home, "path/claude"), "#!/bin/sh\n", { mode: 0o755 });
+      const onPath = catalogLocator({ probe: agentPathProbe({ shell, env: { HOME: home, ZDOTDIR: home, PATH: `${join(home, "path")}:/usr/bin:/bin` }, aliases: ["claude"] }), servicePath: () => "/nonexistent" });
+      expect(await onPath("claude")).toBe(join(home, "path/claude"));
+      expect(await new AgentDetector({ home, locate: onPath }).aliasTarget("claude")).toBeNull();
+      // nor when the alias names that same PATH file: the agent is started by name, as before
+      writeFileSync(join(home, name === "zsh" ? ".zshrc" : ".bash_profile"), `${rc}alias claude=${join(home, "path/claude")}\n`);
+      const same = catalogLocator({ probe: agentPathProbe({ shell, env: { HOME: home, ZDOTDIR: home, PATH: `${join(home, "path")}:/usr/bin:/bin` }, aliases: ["claude"] }), servicePath: () => "/nonexistent" });
+      expect(await same("claude")).toBe(join(home, "path/claude"));
+      expect(await new AgentDetector({ home, locate: same }).aliasTarget("claude")).toBeNull();
+      expect(existsSync(ran)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
 it("service miss resolves the same executable for offer and start", async () => {
   const f = fixture();
   expect(shellAgentExecutable("gjc", "linux", f.servicePath())).toBeNull();
@@ -328,8 +572,41 @@ it("service miss resolves the same executable for offer and start", async () => 
   } finally {
     rpc.mockRestore();
   }
-  expect(sent).toEqual([`${shellCommandLine("posix", f.gjc, ["it's"])}\n`]);
+  expect(sent).toEqual([`${shellCommandLine("posix", f.gjc, ["it's"])}\r`]);
   expect(runs()).toBe(1);
+});
+
+it("types Command Code only if herdr's own idle shell is still in front after executable lookup", async () => {
+  const f = fixture();
+  const executable = join(f.loginBin, "cmd");
+  writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const { probe, found } = manual();
+  const locator = new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe });
+  const typed: string[] = [];
+  let front = { pid: 7, argv: ["/bin/bash", "--noprofile", "--norc"] };
+  const rpc = spyOn(client, "herdrRpc").mockImplementation((async (method: string, params: { text?: string }) => {
+    if (method === "pane.send_text") {
+      typed.push(params.text ?? "");
+      front = { pid: 4242, argv: ["command-code"] };
+      return {};
+    }
+    if (method === "pane.process_info") return { process_info: { shell_pid: 7, foreground_process_group_id: front.pid, foreground_processes: [front] } };
+    throw new Error(`unexpected ${method}`);
+  }) as typeof client.herdrRpc);
+  try {
+    const started = startShellAgent("cmd", "w1-1", ["a b"], { locator });
+    front = { pid: 8, argv: ["vim"] };
+    found(f.loginBin);
+    await expect(started).rejects.toMatchObject({ code: "agent_pane_busy" });
+    expect(typed).toEqual([]);
+
+    front = { pid: 7, argv: ["/bin/bash", "--noprofile", "--norc"] };
+    expect(await startShellAgent("cmd", "w1-1", ["a b"], { locator })).toBe(4242);
+    expect(typed).toEqual([`${shellCommandLine("posix", executable, ["a b"])}\r`]);
+  } finally {
+    rpc.mockRestore();
+    await locator.stop();
+  }
 });
 
 it("finds a kind installed on the kept login PATH after a miss, with no new login shell", async () => {

@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
-import { agentBrowser, desktopCommand, findProgram, linuxBrowsers, linuxEntries, macBrowsers, parseDesktopEntry, parseRegQuery, readLinkBrowser, runsInterpreter, webAddress, windowsBrowsers, windowsCommand, windowsCommandWords, writeLinkBrowser } from "./browsers.ts";
+import { BUILT_IN_LINK_BROWSER } from "../../../shared/browser-policy.ts";
+import { agentBrowser, choosableLinkBrowser, desktopCommand, linkBrowserChoices, linkBrowserFor, findProgram, linuxBrowsers, linuxEntries, macBrowsers, parseDesktopEntry, parseRegQuery, readLinkBrowser, runsInterpreter, webAddress, windowsBrowsers, windowsCommand, windowsCommandWords, writeLinkBrowser } from "./browsers.ts";
 
 const URL_ = "https://example.com/a b?q=\"x\"&y=%41 'z' $(id)";
 const ADDRESS = webAddress(URL_)!;
@@ -199,20 +200,45 @@ describe("agent-browser", () => {
   });
 });
 
+describe("the built-in browser as the browser for links", () => {
+  const found = [agentBrowser("/bin/agent-browser")];
+
+  it("is listed after the found browsers only while its setting is on", () => {
+    expect(linkBrowserChoices(found, true)).toEqual([{ id: "agent-browser", name: "agent-browser" }, { id: BUILT_IN_LINK_BROWSER, name: "Ovis" }]);
+    expect(linkBrowserChoices(found, false)).toEqual([{ id: "agent-browser", name: "agent-browser" }]);
+  });
+
+  it("can be chosen only while its setting is on", () => {
+    expect(choosableLinkBrowser(BUILT_IN_LINK_BROWSER, found, true)).toBe(true);
+    expect(choosableLinkBrowser(BUILT_IN_LINK_BROWSER, found, false)).toBe(false);
+    expect(choosableLinkBrowser("agent-browser", found, false)).toBe(true);
+    expect(choosableLinkBrowser("desktop:gone.desktop", found, true)).toBe(false);
+    expect(choosableLinkBrowser(null, found, false)).toBe(true);
+  });
+});
+
 describe("the chosen browser", () => {
-  it("is saved and read back, and anything else reads as the system default", () => {
+  it("is saved and read back, and anything else reads as never chosen", () => {
     const dir = mkdtempSync(join(tmpdir(), "link-browser-"));
     try {
       const path = join(dir, "nested", "link-browser.json");
-      expect(readLinkBrowser(path)).toBeNull();
+      expect(readLinkBrowser(path)).toBeUndefined();
       writeLinkBrowser(path, "desktop:firefox.desktop");
       expect(readLinkBrowser(path)).toBe("desktop:firefox.desktop");
       writeLinkBrowser(path, null);
       expect(readLinkBrowser(path)).toBeNull();
       writeLinkBrowser(path, 7 as unknown as string);
-      expect(readLinkBrowser(path)).toBeNull();
+      expect(readLinkBrowser(path)).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("opens web links in the built-in browser once it is on, unless Settings chose a browser", () => {
+    expect(linkBrowserFor(undefined, true)).toBe(BUILT_IN_LINK_BROWSER);
+    expect(linkBrowserFor(undefined, false)).toBeNull();
+    expect(linkBrowserFor(null, true)).toBeNull();
+    expect(linkBrowserFor("desktop:firefox.desktop", true)).toBe("desktop:firefox.desktop");
+    expect(linkBrowserFor(BUILT_IN_LINK_BROWSER, true)).toBe(BUILT_IN_LINK_BROWSER);
   });
 });

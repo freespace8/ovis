@@ -12,11 +12,15 @@ import { mergeEnvLayers } from "../server/legacy-env.ts";
 import { quietPort, REAL_PORTS } from "./quiet-port.ts";
 import { readProcessBirth } from "../server/process-owner.ts";
 import { updateStateDir } from "../server/update-state.ts";
+import { builtVersion } from "../server/build-version.ts";
 import { exportPublicKey, generateKeyPair } from "../shared/relay-e2ee.ts";
 import { trustRefusal } from "../server/herdr-core/discovery.ts";
 import { profileGroups } from "../server/herdr-discovery.ts";
 import { decodeOffer, encodeOffer } from "../shared/relay-offer.ts";
-import { newInvite } from "../shared/account-list-join.ts";
+import { newInvite } from "../shared/pc-invite.ts";
+import { writeSaved } from "../app/electron/src/children.ts";
+import { processStartSync } from "../shared/desktop-process.ts";
+import { recordDesktopListener } from "../server/desktop-listener.ts";
 
 const ROOT = join(import.meta.dir, "..");
 let scratch: string;
@@ -200,19 +204,38 @@ describe("the version status names", () => {
     expect(result.out).toContain("version: 0.4.1\n");
   });
 
-  it("is the release Settings \u2192 Updates installed, which herdr's plugin list does not name", async () => {
-    const root = checkout("0.4.1");
+  /** an installed release of the checkout, as the updater leaves it: its package.json, and the build.json its build stamped */
+  function installed(root: string, version: string, stamped?: string): string {
     const state = join(scratch, "app-state");
     const updates = updateStateDir(root, 1, state);
     const release = join(updates, "release-test");
     mkdirSync(join(release, "scripts"), { recursive: true });
     writeFileSync(join(release, "scripts", "plugin.ts"), "");
-    writeFileSync(join(release, "package.json"), JSON.stringify({ version: "0.4.9" }));
+    writeFileSync(join(release, "package.json"), JSON.stringify({ version }));
+    if (stamped !== undefined) {
+      mkdirSync(join(release, "dist"));
+      writeFileSync(join(release, "dist", "build.json"), JSON.stringify({ revision: "a".repeat(40), dirty: false, version: stamped }));
+    }
     const revision = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
     writeFileSync(join(updates, "current.json"), JSON.stringify({ source_revision: revision, directory: release }));
+    return state;
+  }
+
+  it("is the release Settings \u2192 Updates installed, which herdr's plugin list does not name", async () => {
+    const root = checkout("0.4.1");
+    const state = installed(root, "0.4.9");
     const result = await run("status", { HERDR_PLUGIN_ROOT: root, OVIS_STATE_DIR: state, PORT: "1" });
     expect(result.exitCode, result.err).toBe(0);
     expect(result.out).toContain("version: 0.4.9\n");
+  });
+
+  it("is a beta's own version, which only its build names: a beta tag's package.json names the release before it", async () => {
+    const root = checkout("0.4.1");
+    const env = { HERDR_PLUGIN_ROOT: root, OVIS_STATE_DIR: installed(root, "0.4.9", "0.4.10-beta.2"), PORT: "1" };
+    const status = await run("status", env);
+    expect(status.exitCode, status.err).toBe(0);
+    expect(status.out).toContain("version: 0.4.10-beta.2\n");
+    expect(await run("--version", env)).toMatchObject({ exitCode: 0, out: "0.4.10-beta.2\n" });
   });
 });
 
@@ -235,6 +258,90 @@ describe("the herdr socket", () => {
   it("keeps a HERDR_SOCKET set in the plugin config over herdr's socket", async () => {
     writeFileSync(join(configDir, ".env"), "HERDR_SOCKET=/named/session.sock\n");
     expect(await socketSeen()).toBe("/named/session.sock");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the Rust launcher", () => {
+  // a stand-in for crates/ovis-launcher: answers the identity probe as it does, and otherwise records how it was
+  // started, then stops before any server answers
+  const fakeLauncher = () => {
+    const launcher = join(scratch, "ovis-launcher");
+    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && { echo "Usage: ovis-launcher PLAN" >&2; exit 2; }\nprintf '%s\\n' "$@" > ${JSON.stringify(join(scratch, "launcher-argv"))}\nexit 1\n`);
+    chmodSync(launcher, 0o755);
+    return launcher;
+  };
+  const checkout = () => {
+    const root = join(scratch, "root");
+    mkdirSync(join(root, "server"), { recursive: true });
+    writeFileSync(join(root, "server", "managed.ts"), `require("node:fs").writeFileSync(${JSON.stringify(join(scratch, "managed-ran"))}, ""); process.exit(1);\n`);
+    return root;
+  };
+
+  it("runs the launcher on the checkout's launch plan first, and the TypeScript launcher when it stops before Ovis answers", async () => {
+    const root = checkout();
+    const started = await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: fakeLauncher(), PORT: String(quietPort()) });
+    expect(readFileSync(join(scratch, "launcher-argv"), "utf8").trim().split("\n")).toEqual([process.execPath, join(root, "server", "launch-plan.ts")]);
+    expect(existsSync(join(scratch, "managed-ran"))).toBe(true);
+    expect(started.out).toContain("stopped before Ovis answered; starting the TypeScript launcher instead");
+    expect(readFileSync(join(scratch, "state", "server.log"), "utf8")).toContain("start: the Rust launcher");
+  });
+
+  it("runs only the TypeScript launcher with OVIS_NATIVE_LAUNCHER=0", async () => {
+    const root = checkout();
+    await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_LAUNCHER_BIN: fakeLauncher(), OVIS_NATIVE_LAUNCHER: "0", PORT: String(quietPort()) });
+    expect(existsSync(join(scratch, "launcher-argv"))).toBe(false);
+    expect(existsSync(join(scratch, "managed-ran"))).toBe(true);
+  });
+
+  // a stand-in that runs as the launcher does once its server answers: Ovis's health at PORT, its pid where the test reads it
+  const servingLauncher = () => {
+    const server = join(scratch, "serving.ts");
+    writeFileSync(server, `require("node:fs").writeFileSync(${JSON.stringify(join(scratch, "launcher-pid"))}, String(process.pid));\nBun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch: () => Response.json(${JSON.stringify(APP_HEALTH)}) });\n`);
+    const launcher = join(scratch, "ovis-launcher");
+    writeFileSync(launcher, `#!/bin/sh\n[ $# -eq 0 ] && { echo "Usage: ovis-launcher PLAN" >&2; exit 2; }\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(server)}\n`);
+    chmodSync(launcher, 0o755);
+    return launcher;
+  };
+  const appeared = (file: string) => new Promise<void>((resolve) => {
+    const watcher = watch(scratch, () => { if (existsSync(file)) { watcher.close(); resolve(); } });
+    if (existsSync(file)) { watcher.close(); resolve(); }
+  });
+
+  it("takes over from the TypeScript launcher of a checkout from before it once Ovis answers, and that checkout's stop stops it", async () => {
+    // the old managed.ts, as an update's supervisor under it runs the handover: up until it returns, then gone with it
+    const root = join(scratch, "root");
+    mkdirSync(join(root, "server"), { recursive: true });
+    const handed = join(scratch, "handed");
+    writeFileSync(join(root, "server", "managed.ts"), [
+      // the start below ran it with OVIS_NATIVE_LAUNCHER=0, as a start from before the Rust launcher never ran one
+      `const env = { ...process.env, OVIS_LAUNCHER_BIN: ${JSON.stringify(servingLauncher())} };`,
+      `delete env.OVIS_NATIVE_LAUNCHER;`,
+      `const handover = Bun.spawn([process.execPath, ${JSON.stringify(join(ROOT, "scripts", "plugin.ts"))}, "launcher-handover", String(process.pid)], { env, stdio: ["ignore", "inherit", "inherit"] });`,
+      `const code = await handover.exited;`,
+      `require("node:fs").writeFileSync(${JSON.stringify(handed)}, String(code));`,
+      `process.exit(code);`,
+    ].join("\n"));
+    const port = String(quietPort());
+    const started = await run("start", { HERDR_PLUGIN_ROOT: root, OVIS_NATIVE_LAUNCHER: "0", OVIS_LAUNCHER_BIN: undefined, PORT: port });
+    expect(started.exitCode).toBe(0);
+    await appeared(handed);
+    expect(readFileSync(handed, "utf8")).toBe("0");
+    const launcherPid = Number(readFileSync(join(scratch, "launcher-pid"), "utf8"));
+    expect(Number(readFileSync(join(scratch, "state", "server.pid"), "utf8"))).toBe(launcherPid);
+    expect(readFileSync(join(scratch, "state", "server.log"), "utf8")).toContain(`The Rust launcher (pid ${launcherPid}) runs Ovis in place of the TypeScript launcher`);
+    const stopped = await run("stop", { HERDR_PLUGIN_ROOT: root, PORT: port });
+    expect([stopped.exitCode, stopped.out]).toEqual([0, `stopped Ovis (pid ${launcherPid})\n`]);
+    expect(() => process.kill(launcherPid, 0)).toThrow();
+  });
+
+  it("leaves no launcher running, and records none, in place of a server the plugin does not record", async () => {
+    mkdirSync(join(scratch, "state"));
+    const result = await run("launcher-handover", { OVIS_LAUNCHER_BIN: servingLauncher() }, { args: [String(process.pid)] });
+    expect(result.exitCode).toBe(1);
+    expect(result.err).toContain(`pid ${process.pid} is not the Ovis server`);
+    const launcherPid = Number(readFileSync(join(scratch, "launcher-pid"), "utf8"));
+    expect(() => process.kill(launcherPid, 0)).toThrow();
+    expect(existsSync(join(scratch, "state", "server.pid"))).toBe(false);
   });
 });
 
@@ -548,6 +655,53 @@ describe("starts at the same moment", () => {
     } finally {
       holder.kill();
       process.kill(-server.pid!, "SIGKILL");
+      await ours.stop(true);
+    }
+  }, 30_000);
+
+  it("stop --if-down leaves the recorded server alone when it answers once the stop has its turn; plain stop ends it (#4006)", async () => {
+    // a start holds the turn while its server comes up: Ovis for Windows read the status as down meanwhile
+    const holder = await holdLock();
+    let up = false;
+    const ours = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: () => up ? Response.json(APP_HEALTH) : new Response("starting", { status: 503 }) });
+    const { server } = recordedSleeper((pid) => { const reading = readProcessBirth(pid); return reading.state === "identified" ? reading.birth : null; });
+    const alive = () => { try { process.kill(server.pid!, 0); return true; } catch { return false; } };
+    try {
+      const stop = launch("stop", { PORT: String(ours.port) }, { args: ["--if-down"] });
+      const reader = stop.stdout.getReader();
+      let out = await readUntil(reader, "waiting for it to finish", "stop --if-down");
+      up = true;
+      await holder.release();
+      const code = await stop.exited;
+      for (;;) { const { value, done } = await reader.read(); if (done) break; out += new TextDecoder().decode(value); }
+      expect(code, `${out}\n${await new Response(stop.stderr).text()}`).toBe(0);
+      expect(out).toContain(`Ovis already running at http://127.0.0.1:${ours.port}`);
+      expect(alive(), "regression (fails on main): the server that came up while the stop waited was ended").toBe(true);
+      expect(readFileSync(join(scratch, "state", "server.pid"), "utf8")).toBe(`${server.pid}\n`);
+
+      const plain = await run("stop", { PORT: String(ours.port) });
+      expect(plain.exitCode, plain.err).toBe(0);
+      expect(plain.out, "control: a plain stop still ends a server that answers").toContain(`stopped Ovis (pid ${server.pid})`);
+      expect(alive()).toBe(false);
+    } finally {
+      holder.kill();
+      try { process.kill(-server.pid!, "SIGKILL"); } catch {}
+      await ours.stop(true);
+    }
+  }, 30_000);
+
+  it("stop --if-down leaves alone a recorded server whose bridge answers while herdr is away (#4006)", async () => {
+    // with herdr down the full health check fails; the bridge's own answer (scope=bridge) still says the app runs
+    const ours = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: (request) => new URL(request.url).searchParams.get("scope") === "bridge" ? Response.json(BRIDGE_HEALTH) : Response.json({ ok: false, error: { message: "herdr is not running" } }, { status: 503 }) });
+    const { server } = recordedSleeper((pid) => { const reading = readProcessBirth(pid); return reading.state === "identified" ? reading.birth : null; });
+    const alive = () => { try { process.kill(server.pid!, 0); return true; } catch { return false; } };
+    try {
+      const stopped = await run("stop", { PORT: String(ours.port) }, { args: ["--if-down"] });
+      expect(stopped.exitCode, stopped.err).toBe(0);
+      expect(alive(), "regression: a server that answers without herdr was ended").toBe(true);
+      expect(readFileSync(join(scratch, "state", "server.pid"), "utf8")).toBe(`${server.pid}\n`);
+    } finally {
+      try { process.kill(-server.pid!, "SIGKILL"); } catch {}
       await ours.stop(true);
     }
   }, 30_000);
@@ -893,6 +1047,126 @@ describe("ovis join, as the command runs it", () => {
   });
 });
 
+it("does not send a desktop approval request after the listener was withdrawn during health", async () => {
+  const record = join(scratch, "desktop.json");
+  const withdraw = recordDesktopListener(record, process.pid);
+  const requests: string[] = [];
+  const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    requests.push(path);
+    if (path === "/api/health") {
+      withdraw();
+      return Response.json(APP_HEALTH);
+    }
+    return Response.json({ pairings: [], joins: [] });
+  } });
+  try {
+    writeSaved(record, { port: Number(server.port), server: { pid: process.pid, ready: true, bun: process.execPath, started: processStartSync(process.pid) } });
+    const result = await run("approve", { PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record });
+    expect(requests).toEqual(["/api/health"]);
+    expect(result.exitCode).toBe(1);
+  } finally { withdraw(); await server.stop(true); }
+});
+
+it.skipIf(process.platform === "win32").each(["restart", "proxy"] as const)("keeps a typed desktop approval on the original local server (%s)", async (scenario) => {
+  const record = join(scratch, "desktop.json");
+  const direct: string[] = [];
+  const proxied: string[] = [];
+  const answer = (seen: string[]) => async (request: Request) => {
+    const path = new URL(request.url).pathname;
+    switch (path) {
+      case "/api/health": return Response.json(APP_HEALTH);
+      case "/api/relay/pairings": return Response.json({ pairings: [] });
+      case "/api/relay/joins": return Response.json({ joins: [{ id: "j1", label: "Fixture phone" }] });
+      case "/api/relay/join":
+        seen.push(await request.text());
+        return new Response(null, { status: 204 });
+      default: return new Response(null, { status: 404 });
+    }
+  };
+  const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: answer(direct) });
+  const proxy = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: answer(proxied) });
+  const next = scenario === "restart" ? Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { env: process.env, stdin: "ignore" }) : null;
+  const save = (pid: number) => {
+    writeSaved(record, { port: server.port, server: { pid, ready: true, bun: process.execPath, started: processStartSync(pid) } });
+    return recordDesktopListener(record, pid);
+  };
+  let withdraw = save(process.pid);
+  let out = "";
+  let typed = false;
+  let reply: ReturnType<typeof setTimeout> | undefined;
+  const child = Bun.spawn([process.execPath, "scripts/plugin.ts", "approve"], {
+    cwd: ROOT,
+    env: launchEnv({
+      PORT: String(server.port), OVIS_DESKTOP_COMMAND: "1", OVIS_DESKTOP_COMMAND_RECORD: record,
+      ...(scenario === "proxy" ? { HTTP_PROXY: proxy.url.origin, http_proxy: proxy.url.origin, NO_PROXY: "", no_proxy: "" } : {}),
+    }),
+    timeout: 6_000, killSignal: "SIGKILL",
+    terminal: { cols: 80, rows: 24, data(terminal, bytes) {
+      out += new TextDecoder().decode(bytes);
+      if (typed || !out.endsWith("leave it waiting: ")) return;
+      typed = true;
+      if (next !== null) { withdraw(); withdraw = save(next.pid); }
+      // An answer typed too soon to have read the prompt is discarded by the command.
+      reply = setTimeout(() => terminal.write("123456\n"), 1_550);
+    } },
+  });
+  try {
+    const exit = await child.exited;
+    expect(typed, out).toBe(true);
+    expect({ direct, proxied }).toEqual({
+      direct: scenario === "proxy" ? ['{"id":"j1","digits":"123456"}'] : [], proxied: [],
+    });
+    expect(exit, out).toBe(scenario === "proxy" ? 0 : 1);
+  } finally {
+    clearTimeout(reply);
+    child.terminal?.close();
+    if (next !== null) { next.kill(); await next.exited; }
+    withdraw();
+    await server.stop(true);
+    await proxy.stop(true);
+  }
+}, 8_000);
+
+for (const encoding of ["ASCII", "Unicode"]) {
+  it.skipIf(process.platform === "win32")(`logout reads a healthy ${encoding} token-protected server without printing the token`, async () => {
+    const { pairingPc } = await import("../server/account/pairing.test-helpers.ts");
+    const token = encoding === "ASCII" ? "logout-fixture-token" : "logout-fixture-🔒";
+    const herdrSocket = process.env["HERDR_SOCKET"];
+    const unix = join(scratch, "herdr.sock");
+    const herdr = Bun.listen<{ line: string }>({ unix, socket: {
+      open(client) { client.data = { line: "" }; },
+      data(client, chunk) {
+        client.data.line += chunk.toString();
+        if (!client.data.line.includes("\n")) return;
+        const { id, method } = JSON.parse(client.data.line) as { id: string; method: string };
+        const result = method === "ping" ? { version: "fixture", protocol: 22 } : { snapshot: { workspaces: [], panes: [] } };
+        client.end(`${JSON.stringify({ id, result })}\n`);
+      },
+    } });
+    process.env["HERDR_SOCKET"] = unix;
+    try {
+      const pc = await pairingPc({ startRelay: false, server: { token, accountOpensAll: true } });
+      try {
+        expect(await pc.local("/api/health")).toMatchObject({ status: 200, body: { ok: true, auth: { reason: "token_required" } } });
+        expect((await pc.local("/api/account/status")).status).toBe(401);
+        const result = await run("logout", {
+          HOST: "127.0.0.1", PORT: String(pc.app.port), OVIS_STATE_DIR: pc.stateDir, OVIS_TOKEN: token,
+          OVIS_PROFILE: undefined, OVIS_PREVIEW: undefined, OVIS_ACCOUNT_OPENS_ALL: "1", BUN_CONFIG_VERBOSE_FETCH: "curl",
+        }, { timeout: 5_000 });
+        expect(result.out).not.toContain(token);
+        expect(result.err).not.toContain(token);
+        expect(result.exitCode, result.out + result.err).toBe(0);
+        expect(result.out).toContain("This PC is in no Ovis account.");
+      } finally { await pc.close(); }
+    } finally {
+      herdr.stop(true);
+      if (herdrSocket === undefined) delete process.env["HERDR_SOCKET"];
+      else process.env["HERDR_SOCKET"] = herdrSocket;
+    }
+  });
+}
+
 describe("the devices status lists apart", () => {
   const GROUPS = { unlinked: [{ id: "6a1f0c9e2b7d4a10", label: "Old phone" }], own_word: [{ id: "0d4c1b7a9e2f3c58", label: "Tab\u001b]0;let\u0007let" }, { id: "1e5d2c8b0a3f4d69", label: "Laptop" }] };
   /** An Ovis on a port of its own whose health answer is `answer` for each request, by the request's authorization. */
@@ -926,7 +1200,7 @@ describe("the devices status lists apart", () => {
       const said = JSON.parse(result.out) as Record<string, unknown>;
       expect({ ...said, version: typeof said["version"] }).toEqual({
         version: "string", running: true, server_id: serverId, relay: { on: true, connected: false, phase: "connecting" },
-        account: null, account_known: true, waiting_for_add: true, list: null, problem: null,
+        account: null, account_known: true, waiting_for_add: true, problem: null,
       });
       expect(result.out).not.toContain("the-token");
     } finally { await server.stop(true); }
@@ -934,36 +1208,23 @@ describe("the devices status lists apart", () => {
     const down = await run("status", { HOST: "127.0.0.1", PORT: "1", OVIS_STATE_DIR: join(scratch, "app-state") }, { args: ["--json"] });
     expect(down.exitCode).toBe(0);
     const said = JSON.parse(down.out) as Record<string, unknown>;
-    expect({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, list: null, problem: null });
+    expect({ ...said, version: typeof said["version"] }).toEqual({ version: "string", running: false, server_id: null, relay: null, account: null, account_known: false, waiting_for_add: null, problem: null });
   });
 
-  it("--json says of a PC pinned to its account's list which list it is, where the PC stands in it and why it lets nobody in; and of a PC that cannot read its account state, what it cannot read", async () => {
-    const reason = "This PC cannot read its copy of your account's list (account-list.json), so it lets no device of your account in.";
-    let strict = false;
-    const answers: { status: () => Response } = { status: () => Response.json({ account: "acct_1a2b3c4d5e6f", members: 1, waiting_for_add: false, list: { pinned_list: "ab".repeat(32), standing: null, reason } }) };
+  it("--json says of a PC that cannot read its account state what it cannot read, and nothing else of its account", async () => {
+    const WHY = "This PC cannot read /home/me/.herdr/account-pc.json (EACCES)";
     const server = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch(request) {
       const path = new URL(request.url).pathname;
       // a PC that is closed tells this command, as any caller, no owner's fields: only that it is closed
-      if (path === "/api/health") return Response.json(strict ? { ...APP_HEALTH, auth: { required: true, authenticated: false, reason: "strict" }, relay: { phase: "online" } }
-        : { ...APP_HEALTH, account_devices: { unlinked: [], own_word: [] }, relay: { phase: "online" } });
-      if (path === "/api/account/status") return answers.status();
+      if (path === "/api/health") return Response.json({ ...APP_HEALTH, auth: { required: true, authenticated: false, reason: "strict" }, relay: { phase: "online" } });
+      if (path === "/api/account/status") return Response.json({ error: { code: "strict", message: "This PC cannot read its safety log", reason: WHY } }, { status: 403 });
       return new Response(null, { status: 404 });
     } });
     writeFileSync(join(configDir, ".env"), `PORT=${server.port}\n`);
     const env = { HOST: "127.0.0.1", HERDR_PLUGIN_CONFIG_DIR: configDir, OVIS_STATE_DIR: join(scratch, "app-state"), OVIS_TOKEN: "" };
     try {
-      const pinned = JSON.parse((await run("status", env, { args: ["--json"] })).out) as Record<string, unknown>;
-      expect(pinned).toMatchObject({ account: "acct_1a2b3c4d5e6f", account_known: true, list: { pinned_list: "ab".repeat(32), standing: null, reason }, problem: null });
-      expect("migrate_time_scale" in pinned).toBe(false);
-      // a staging run that turned the waits of a move onto the list down says so
-      answers.status = () => Response.json({ account: "acct_1a2b3c4d5e6f", members: 1, waiting_for_add: false, migrate_time_scale: 60 });
-      expect(JSON.parse((await run("status", env, { args: ["--json"] })).out)).toMatchObject({ migrate_time_scale: 60 });
-      // closed altogether: the PC says what it cannot read, and nothing else of its account
-      const why = "This PC is pinned to a signed list in /home/me/.herdr, and /home/me/.herdr/account-list-keys.json could not be brought beside it (ENOENT)";
-      strict = true;
-      answers.status = () => Response.json({ error: { code: "strict", message: "This PC cannot read its safety log", reason: why } }, { status: 403 });
       const closed = JSON.parse((await run("status", env, { args: ["--json"] })).out) as Record<string, unknown>;
-      expect(closed).toMatchObject({ account: null, account_known: false, list: null, problem: why });
+      expect(closed).toMatchObject({ account: null, account_known: false, problem: WHY });
     } finally { await server.stop(true); }
   });
 
@@ -1169,7 +1430,7 @@ describe("add and login", () => {
 
   it("--version is the version on stdout", async () => {
     const result = await run("--version", { HERDR_PLUGIN_CONFIG_DIR: configDir });
-    expect([result.exitCode, result.out]).toEqual([0, `${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}\n`]);
+    expect([result.exitCode, result.out]).toEqual([0, `${builtVersion(ROOT)}\n`]);
   });
 
   it("plain ovis in a script is status, as before", async () => {

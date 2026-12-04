@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
   calculateGenerator, cpaceIsk, formatPairCode, generatorString, normalizePairCode, PairCodeGuest, PairCodeHost,
-  PairCodeExpiredError, PairCodeProtocolError, prependLen, randomPairCode, scalarFromLittleEndian, scalarMult, scalarMultVfy, splitPairCode,
+  PairCodeExpiredError, PairCodeProtocolError, prependLen, randomPairCode, scalarFromLittleEndian, scalarMult, scalarMultVfy, splitPairCode, typedPairCode,
 } from "./relay-pair-code.ts";
 
 const hex = (text: string) => hexToBytes(text.replace(/\s+/g, ""));
@@ -66,11 +66,37 @@ describe("the code", () => {
     expect(() => splitPairCode("AB3DEFGHJ")).toThrow(PairCodeProtocolError);
   });
 
+  test("the code field shows the dash once the first five are typed, and lets Backspace pass it", () => {
+    expect(typedPairCode("ab3d", false)).toBe("AB3D");
+    expect(typedPairCode("ab3de", false)).toBe("AB3DE-");
+    expect(typedPairCode("AB3DEF", false)).toBe("AB3DE-F");
+    expect(typedPairCode("AB3DE-FGHJK", false)).toBe("AB3DE-FGHJK");
+    // a pasted code with spaces or without its dash
+    expect(typedPairCode(" ab3de fghjk ", false)).toBe("AB3DE-FGHJK");
+    // anything else stays, so the field shows what the lookup refuses
+    expect(typedPairCode("ab3de.fghjk", false)).toBe("AB3DE-.FGHJK");
+    expect(typedPairCode("АВ3DE", false)).toBe("АВ3DE-");
+    expect(typedPairCode("  -  ", false)).toBe("  -  ");
+    // the dash just deleted stays deleted; one more Backspace takes the fifth character
+    expect(typedPairCode("AB3DE", true)).toBe("AB3DE");
+    expect(typedPairCode("AB3D", true)).toBe("AB3D");
+    expect(typedPairCode("AB3DE-F", true)).toBe("AB3DE-F");
+    expect(typedPairCode("AB3DE-", true)).toBe("AB3DE-");
+  });
+
   test("a fresh code is canonical", () => {
     for (let index = 0; index < 50; index++) {
       const code = randomPairCode();
       expect(normalizePairCode(code)).toBe(code);
     }
+  });
+
+  test.each([
+    ["AB3D𠮷", "AB3D𠮷-"],
+    ["ABCD😀", "ABCD😀-"],
+    ["ABC😀", "ABC😀"],
+  ])("places the dash on a code point boundary in %s", (input, expected) => {
+    expect(typedPairCode(input, false)).toBe(expected);
   });
 });
 
@@ -85,9 +111,12 @@ describe("the exchange", () => {
     expect(guest.open(reply!)).toBe(offer);
   });
 
-  test("a wrong password gets nothing from the PC, and the PC's offer cannot be opened with it", () => {
+  test.each([
+    ["a wrong password", "AB3DEFGHJM"],
+    ["another nameplate with the same password", "XY9DEFGHJK"],
+  ] as const)("refuses %s", (_name, guestCode) => {
     const host = new PairCodeHost("AB3DEFGHJK");
-    const guest = new PairCodeGuest("AB3DEFGHJM");
+    const guest = new PairCodeGuest(guestCode);
     expect(host.answer(guest.answer(host.hello()), offer)).toBeNull();
   });
 
@@ -101,12 +130,6 @@ describe("the exchange", () => {
     const box = impostor.answer(impostorGuest.answer(impostor.hello()), offer)!;
     expect(() => guest.open(box)).toThrow(PairCodeProtocolError);
     expect(right.answer(m2, offer)).not.toBeNull();
-  });
-
-  test("another nameplate is another channel, even with the same password", () => {
-    const host = new PairCodeHost("AB3DEFGHJK");
-    const guest = new PairCodeGuest("XY9DEFGHJK");
-    expect(host.answer(guest.answer(host.hello()), offer)).toBeNull();
   });
 
   test("the identity or a broken point in a message aborts the exchange", () => {

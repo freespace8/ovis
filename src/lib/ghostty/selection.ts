@@ -1,11 +1,10 @@
 /*
  * xterm's selection reads (the selected text, the word under a double click, the lines a triple click takes),
- * answered from any ScreenRows: libghostty's while it holds a screen (ghostty/overlay.ts). The rules are xterm's
+ * answered from libghostty's ScreenRows. The rules are xterm's
  * own, adapted from xterm.js 6 SelectionService and Buffer (MIT, Copyright (c) 2017 The xterm.js authors), so a
- * selection takes the same cells and copies the same text whichever engine holds the rows.
+ * selection takes the same cells and copies the same text as before.
  */
-import type { Terminal } from "@xterm/xterm";
-import { viewRows, type ScreenLine, type ScreenRows } from "../terminalScreen.ts";
+import type { ScreenLine, ScreenRows } from "../terminalScreen.ts";
 
 type Point = readonly [x: number, y: number];
 const NON_BREAKING_SPACE = /\u00a0/g;
@@ -35,8 +34,7 @@ export function selectionText(rows: ScreenRows, start: Point, end: Point, column
 }
 
 /**
- * the rows a triple click takes: the line under it with every row it wraps over. With libghostty alone parsing, xterm's
- * rows are the view's, and a line that wraps from above the view goes on into rows numbered below 0
+ * the rows a triple click takes: the line under it with every row it wraps over, including history above the view
  */
 export function wrappedRange(rows: ScreenRows, y: number): { first: number; last: number } {
   let first = y, last = y;
@@ -56,9 +54,65 @@ function charIndexOf(line: ScreenLine, x: number): number {
   return index;
 }
 
-/** the word under `point` (start column, may be negative when it began on a row above, and its length in columns), as xterm's _getWordAt */
+type Word = { start: number; length: number };
+
+/**
+ * the word under `point` (start column, may be negative when it began on a row above, and its length in columns): xterm's
+ * run between separators. Where `cell`, the clicked cell (`point` is the nearest cell edge, which may round past it), is
+ * Chinese or Japanese, the run at that cell is cut to the word the browser's word segmentation finds there, unless the run
+ * is a path or a link.
+ */
 export function wordAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean,
-  followAbove = true, followBelow = true): { start: number; length: number } | undefined {
+  cell: Point = point): Word | undefined {
+  const column = unspacedColumn(rows, cell);
+  if (column === undefined || typeof Intl.Segmenter !== "function") return runAt(rows, cols, separators, point, allowWhitespace);
+  const run = runAt(rows, cols, separators, cell, allowWhitespace);
+  return run && cjkWord(rows, cols, [column, cell[1]], run);
+}
+
+/** scripts written without spaces between words; Korean is left out: it puts spaces between words */
+const UNSPACED = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+const PATH = /[/\\]/;
+let words: Intl.Segmenter | undefined;
+
+/** the column of the glyph at `point` when it is Chinese or Japanese: judged by its base character, not a mark on it */
+function unspacedColumn(rows: ScreenRows, [x, y]: Point): number | undefined {
+  const line = rows.getLine(y);
+  if (!line) return undefined;
+  const column = width(line, x) === 0 ? x - 1 : x;
+  const base = chars(line, column).codePointAt(0);
+  return base !== undefined && UNSPACED.test(String.fromCodePoint(base)) ? column : undefined;
+}
+
+/** the word in `run` (not Safari 14 or Firefox before 125: they have no Intl.Segmenter) at the glyph at `point` */
+function cjkWord(rows: ScreenRows, cols: number, [column, y]: Point, run: Word): Word {
+  // the run's text, and the cells each of its UTF-16 units was read from, as offsets from the clicked row's start
+  let text = "", clicked = 0;
+  const starts: number[] = [], ends: number[] = [];
+  for (let offset = run.start; offset < run.start + run.length; offset++) {
+    const row = rows.getLine(y + Math.floor(offset / cols)), col = ((offset % cols) + cols) % cols;
+    if (!row || width(row, col) === 0) continue;
+    if (offset === column) clicked = text.length;
+    const glyph = chars(row, col);
+    text += glyph;
+    for (let i = 0; i < glyph.length; i++) { starts.push(offset); ends.push(offset + width(row, col)); }
+  }
+  if (PATH.test(text)) return run;
+  words ??= new Intl.Segmenter(undefined, { granularity: "word" });
+  const found = words.segment(text).containing(clicked);
+  const start = found && starts[found.index], end = found && ends[found.index + found.segment.length - 1];
+  return start === undefined || end === undefined ? run : { start, length: end - start };
+}
+
+/** whether row `y` ends in the blank cell a wide glyph leaves when it does not fit and wraps onto the next row */
+function padded(rows: ScreenRows, cols: number, y: number): boolean {
+  const line = rows.getLine(y), below = rows.getLine(y + 1);
+  return line !== undefined && chars(line, cols - 1) === "" && below?.isWrapped === true && width(below, 0) === 2;
+}
+
+/** the run of cells between separators under `point`, as xterm's _getWordAt, also over the blank a wrapped wide glyph leaves */
+function runAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean,
+  followAbove = true, followBelow = true): Word | undefined {
   const [x, y] = point;
   if (x >= cols) return undefined;
   const line = rows.getLine(y);
@@ -97,8 +151,9 @@ export function wordAt(rows: ScreenRows, cols: number, separators: string, point
   if (!allowWhitespace && text.slice(startIndex, endIndex).trim() === "") return undefined;
   if (followAbove && start === 0 && !isSpace(line, 0)) {
     const above = rows.getLine(y - 1);
-    if (above && line.isWrapped && !isSpace(above, cols - 1)) {
-      const word = wordAt(rows, cols, separators, [cols - 1, y - 1], false, true, false);
+    const last = padded(rows, cols, y - 1) ? cols - 2 : cols - 1;
+    if (above && line.isWrapped && !isSpace(above, last)) {
+      const word = runAt(rows, cols, separators, [last, y - 1], false, true, false);
       if (word) {
         const offset = cols - word.start;
         start -= offset;
@@ -106,72 +161,13 @@ export function wordAt(rows: ScreenRows, cols: number, separators: string, point
       }
     }
   }
-  if (followBelow && start + length === cols && !isSpace(line, cols - 1)) {
+  const pad = padded(rows, cols, y) ? 1 : 0;
+  if (followBelow && start + length + pad === cols && !isSpace(line, cols - 1 - pad)) {
     const below = rows.getLine(y + 1);
     if (below?.isWrapped && !isSpace(below, 0)) {
-      const word = wordAt(rows, cols, separators, [0, y + 1], false, false, true);
-      if (word) length += word.length;
+      const word = runAt(rows, cols, separators, [0, y + 1], false, false, true);
+      if (word) length += pad + word.length;
     }
   }
   return { start, length };
-}
-
-/** xterm's selection service, whose model keeps the selection in xterm's buffer rows */
-interface XtermSelection {
-  _getWordAt(coords: [number, number], allowWhitespace: boolean, followAbove?: boolean, followBelow?: boolean): { start: number; length: number } | undefined;
-  _selectLineAt(line: number): void;
-  readonly selectionText: string;
-  _activeSelectionMode: number;
-  _model: { finalSelectionStart?: [number, number]; finalSelectionEnd?: [number, number]; selectionStart?: [number, number]; selectionEnd?: [number, number]; selectionStartLength: number };
-}
-/** xterm's SelectionMode.COLUMN */
-const COLUMN_MODE = 3;
-
-/**
- * Has xterm's selection read libghostty's rows (terminalScreen.ts viewRows) in place of its own buffer: the word a
- * double click takes, the lines a triple click takes and the text a copy takes. xterm keeps the gestures and the
- * selection's cells.
- * Returns the undo.
- */
-export function holdSelection(term: Terminal): () => void {
-  const service = (term as unknown as { _core?: { _selectionService?: XtermSelection } })._core?._selectionService;
-  if (!service || typeof service._getWordAt !== "function" || typeof service._selectLineAt !== "function") return () => {};
-  // xterm's own buffer answers its own reads: only libghostty's rows are read here
-  const view = (): ScreenRows | null => {
-    const rows = viewRows(term);
-    return rows === term.buffer.active ? null : rows;
-  };
-  const own = { getWordAt: service._getWordAt, selectLineAt: service._selectLineAt };
-  service._getWordAt = function (coords, allowWhitespace, followAbove = true, followBelow = true) {
-    const rows = view();
-    return rows ? wordAt(rows, term.cols, term.options.wordSeparator ?? "", coords, allowWhitespace, followAbove, followBelow)
-      : own.getWordAt.call(this, coords, allowWhitespace, followAbove, followBelow);
-  };
-  service._selectLineAt = function (line) {
-    const rows = view();
-    if (!rows) { own.selectLineAt.call(this, line); return; }
-    const { first, last } = wrappedRange(rows, line);
-    this._model.selectionStart = [0, first];
-    this._model.selectionEnd = undefined;
-    this._model.selectionStartLength = term.cols * (last - first) + term.cols;
-  };
-  const textOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(service), "selectionText")?.get;
-  Object.defineProperty(service, "selectionText", {
-    configurable: true,
-    get(this: XtermSelection): string {
-      const rows = view();
-      const { finalSelectionStart: start, finalSelectionEnd: end } = this._model;
-      if (!rows) return textOf?.call(this) ?? "";
-      if (!start || !end) return "";
-      const text = selectionText(rows, start, end, this._activeSelectionMode === COLUMN_MODE, /Win/.test(navigator.platform) ? "\r\n" : "\n");
-      // a row read that failed on the way gave the terminal back to xterm (overlay.ts): the copy is xterm's whole, not half of each
-      return view() === null ? textOf?.call(this) ?? "" : text;
-    },
-  });
-  // the service's own methods and getter are its prototype's: dropping the instance's puts them back
-  return () => {
-    delete (service as Partial<XtermSelection>)._getWordAt;
-    delete (service as Partial<XtermSelection>)._selectLineAt;
-    delete (service as { selectionText?: string }).selectionText;
-  };
 }

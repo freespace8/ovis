@@ -1,10 +1,11 @@
 /**
  * Commands sent through an agent's own API instead of typed into its terminal, where the agent has a route for that
  * command and the pane's own session can be reached (docs/agent-commands.md, "The three contracts"). Everything else
- * is typed as before. Once a request may have reached the agent, the command is never typed as well.
+ * is typed as before. Once a request may have reached the agent, the command is never typed as well. A Codex on the
+ * server Ovis started for it also takes a plain message at rest this way (sendCodexTextAsData).
  */
 import type { HerdrPane, SlashCommand } from "../shared/protocol.ts";
-import { servedPlan, servedStatus, servesCommands } from "./approvals/codex.ts";
+import { servedPlan, servedStatus, servedTurn, servesCommands } from "./approvals/codex.ts";
 import { paneProcessRoots } from "./conversation.ts";
 import { HerdrError, paneGet } from "./herdr/client.ts";
 import { omoControlCall, omoControlSocket } from "./omo-control.ts";
@@ -98,8 +99,48 @@ export async function sendCommandAsData(pane: HerdrPane, route: CommandDataRoute
   return { at, ran: route.kind === "command" };
 }
 
+/**
+ * The control socket of the OmO process `pane` runs (omo-control.ts), while herdr still reports the pane's terminal and
+ * session as `pane` says them; null otherwise.
+ */
+export async function omoPaneSocket(pane: HerdrPane): Promise<string | null> {
+  const roots = await paneProcessRoots(pane.pane_id, "omo");
+  const agentDir = roots.omo?.agentDir;
+  const socket = roots.pid !== null && agentDir ? omoControlSocket(roots.pid, agentDir) : null;
+  if (socket === null) return null;
+  // a pane herdr cannot name now is no pane to send to: no socket, as if none were found
+  const now = await paneGet(pane.pane_id).catch(() => null);
+  return now !== null && now.terminal_id === pane.terminal_id && JSON.stringify(now.agent_session ?? null) === JSON.stringify(pane.agent_session ?? null) ? socket : null;
+}
+
+/**
+ * What became of a plain chat message at Codex's own server: taken as a turn of the pane's thread (`at`: when it went),
+ * or not sent, as that thread runs a turn. `over`: that turn's end, as the server tells it (ServedTurn).
+ */
+export type CodexTextSent = { readonly turn: "started"; readonly at: number; readonly over: Promise<boolean> }
+  | { readonly turn: "running"; readonly over: Promise<boolean> };
+
+/**
+ * A plain chat message for a Codex on the server Ovis started for it, as a new turn of the thread the pane shows
+ * (Connection.startTurn) rather than typed. Null when nothing reached Codex and its server names no turn in the way
+ * (no such thread, a question waiting, another thread loaded): the caller types it. Throws when it went without an
+ * answer, so it is not typed again. `clientId` comes back on the thread's user message.
+ */
+export async function sendCodexTextAsData(pane: HerdrPane, text: string, mayWrite: () => boolean, clientId: string = crypto.randomUUID()): Promise<CodexTextSent | null> {
+  const threadId = servedStatus(pane.pane_id)?.threadId;
+  if (threadId === undefined || codexDisagrees(pane, threadId)) return null;
+  // read again right before the request: the pane may have left Codex (its server's connection outlives that)
+  const now = await paneGet(pane.pane_id);
+  if (now.agent !== "codex" || codexDisagrees(now, threadId)) return null;
+  const at = Date.now();
+  const answer = await servedTurn(pane.pane_id, threadId, text, clientId, mayWrite);
+  if (answer === "unsent") return null;
+  if (answer === "unknown") throw new HerdrError("submit_changed", "The message went to Codex's server, which did not confirm it. Check the terminal before sending again.");
+  return answer.turn === "started" ? { turn: "started", at, over: answer.over } : { turn: "running", over: answer.over };
+}
+
 /** Whether herdr reports a Codex session in `pane` other than `threadId` (by its id, or by its rollout file's name). */
-function codexDisagrees(pane: Pick<HerdrPane, "agent_session">, threadId: string): boolean {
+export function codexDisagrees(pane: Pick<HerdrPane, "agent_session">, threadId: string): boolean {
   const session = pane.agent_session;
   if (session?.agent !== "codex" || !session.value) return false;
   return session.kind === "id" ? session.value !== threadId : !(session.kind === "path" && session.value.endsWith(`-${threadId}.jsonl`));
@@ -113,13 +154,9 @@ function codexDisagrees(pane: Pick<HerdrPane, "agent_session">, threadId: string
  * would refuse is typed, so it says why.
  */
 async function omoEffort(pane: HerdrPane, level: string, mayWrite: () => boolean): Promise<DataSent | null> {
-  const roots = await paneProcessRoots(pane.pane_id, "omo");
-  const agentDir = roots.omo?.agentDir;
-  const socket = roots.pid !== null && agentDir ? omoControlSocket(roots.pid, agentDir) : null;
-  if (socket === null || level === "off") return null;
-  // the session the send was made for, as herdr reports it now
-  const now = await paneGet(pane.pane_id);
-  if (now.terminal_id !== pane.terminal_id || JSON.stringify(now.agent_session ?? null) !== JSON.stringify(pane.agent_session ?? null)) return null;
+  if (level === "off") return null;
+  const socket = await omoPaneSocket(pane);
+  if (socket === null) return null;
   // last before the write: the levels the model offers now (OmO clamps an unoffered level rather than refusing it)
   const offered = await omoControlCall(socket, { type: "get_available_thinking_levels" });
   const levels = typeof offered === "object" && typeof offered["data"] === "object" && offered["data"] !== null ? (offered["data"] as { levels?: unknown }).levels : undefined;

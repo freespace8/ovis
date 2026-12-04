@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
+import { appContext, installClock } from "./app-context.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
 import { openSettingsPage } from "./settings-page.ts";
@@ -73,9 +74,9 @@ try {
     for (const theme of ["dark", "light"] as const) {
       const at = `${size.width}x${size.height}-${theme}`;
       const phone = "phone" in size;
-      const context = await browser.newContext(phone
-        ? { viewport: { width: size.width, height: size.height }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, locale: "en-US", colorScheme: theme }
-        : { viewport: { width: size.width, height: size.height }, locale: "en-US", colorScheme: theme });
+      const context = await appContext(browser, phone
+        ? { viewport: { width: size.width, height: size.height }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, colorScheme: theme }
+        : { viewport: { width: size.width, height: size.height }, colorScheme: theme });
       await context.addInitScript(([value, guide]) => {
         localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: value, palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
         if (sessionStorage.getItem("seeded") === null) { localStorage.setItem("ovis:setup-guide", guide); sessionStorage.setItem("seeded", "1"); }
@@ -344,7 +345,7 @@ try {
   // recorded only once its line is wholly in view and nothing covers it, and the page's own copy is not drawn under
   // the guide. The demo sends no counts, so this page's /api/telemetry is a recorder that says they are on and unseen.
   {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 420 }, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser, { viewport: { width: 1280, height: 420 }, colorScheme: "dark" });
     await context.addInitScript((guide) => {
       localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
       if (sessionStorage.getItem("seeded") === null) { localStorage.setItem("ovis:setup-guide", guide); sessionStorage.setItem("seeded", "1"); }
@@ -450,7 +451,7 @@ try {
   for (const size of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }] as const) {
     const at = `${size.width}x${size.height}`;
     const open = async (query: string) => {
-      const context = await browser!.newContext({ viewport: size, locale: "en-US", colorScheme: "dark" });
+      const context = await appContext(browser!, { viewport: size, colorScheme: "dark" });
       await context.addInitScript(([guide]) => {
         if (sessionStorage.getItem("seeded") !== null) return;
         localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -519,7 +520,7 @@ try {
   // shared-settings write, and this browser's settings byte for byte as they were. Only Continue on the agent step (the
   // user's own press) reads the plan usage
   {
-    const context = await browser!.newContext({ viewport: { width: 1920, height: 1080 }, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser!, { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
     await context.addInitScript(([guide]) => {
       if (sessionStorage.getItem("seeded") === null) {
         localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -557,7 +558,7 @@ try {
     // the guide comes back from Settings → Agents: the sidebar's setup row is a checklist now
     await page.keyboard.press("Control+Shift+Comma");
     await openSettingsPage(page, "Agents");
-    await page.locator(".settings-dialog").getByRole("button", { name: "Open setup guide", exact: true }).click();
+    await page.locator(".settings-dialog").getByRole("button", { name: "Setup guide", exact: true }).click();
     await dialog.waitFor();
     await settled(page);
     assert.equal((await page.evaluate(() => (window as unknown as { sent: string[] }).sent)).includes("GET /api/usage"), false, "a guide reopened without Continue reads no usage");
@@ -601,7 +602,7 @@ try {
   // Anywhere's QR code, then Tailscale (a new pairing code: the PC keeps one), then Anywhere again: the relay asks for a
   // fresh offer carrying the PC's current code, never shows the old one.
   {
-    const context = await browser!.newContext({ viewport: { width: 1920, height: 1080 }, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser!, { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
     await context.addInitScript(([guide]) => {
       if (sessionStorage.getItem("seeded") === null) {
         localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -645,7 +646,7 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await page.keyboard.press("Control+Shift+Comma");
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "Usage");
     await page.locator(".settings-dialog").getByRole("group", { name: "Plan limits" }).getByRole("button", { name: "Off", exact: true }).click();
     await page.waitForFunction(() => localStorage.getItem("ovis:setup-usage-armed") === null);
     await context.close();
@@ -655,7 +656,7 @@ try {
   // While the relay starts (Turn on pressed, its answer not in), the other ways wait: picking one could let the start
   // close the device gate and spend that way's pairing code (#3962 CodeRabbit)
   {
-    const context = await browser!.newContext({ viewport: { width: 1920, height: 1080 }, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser!, { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
     await context.addInitScript(([guide]) => {
       if (sessionStorage.getItem("seeded") !== null) return;
       localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -693,7 +694,7 @@ try {
   }
 
   {
-    const context = await browser!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser!, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, colorScheme: "dark" });
     await context.addInitScript(([guide]) => {
       if (sessionStorage.getItem("seeded") !== null) return;
       localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -731,7 +732,7 @@ try {
 
   // A pairing code runs out: the QR code goes back to the plain address, and New code asks for another on a press
   {
-    const context = await browser!.newContext({ viewport: { width: 1920, height: 1080 }, locale: "en-US", colorScheme: "dark" });
+    const context = await appContext(browser!, { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
     await context.addInitScript(([guide]) => {
       if (sessionStorage.getItem("seeded") !== null) return;
       localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
@@ -739,7 +740,7 @@ try {
       sessionStorage.setItem("seeded", "1");
     }, [WELCOME] as const);
     const page = await context.newPage();
-    await page.clock.install();
+    await installClock(page);
     await page.goto(`${root}?demo_devices=empty&demo_via=device`);
     const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
     for (const heading of ["Pick an agent", "Pick a look"]) {
@@ -773,6 +774,38 @@ try {
     await coded.waitFor();
     await context.close();
     console.log("PASS a pairing code that runs out, or a way left for another, is renewed only by New code (1920x1080)");
+  }
+
+  // A phone pairs with the way's code while that way is hidden behind another tab (its device check went with its code):
+  // back in view, the way says it once, from one read of the devices (#3970)
+  {
+    const context = await appContext(browser!, { viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
+    await context.addInitScript(([guide]) => {
+      if (sessionStorage.getItem("seeded") !== null) return;
+      localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", palette: "codex", darkTheme: "codex", lightTheme: "codex" }));
+      localStorage.setItem("ovis:setup-guide", guide);
+      sessionStorage.setItem("seeded", "1");
+    }, [WELCOME] as const);
+    const page = await context.newPage();
+    // the fictional phone waits until it is let go (site/demo/transport.ts `demo_pairing=held`)
+    await page.goto(`${root}?demo_devices=empty&demo_via=device&demo_pairing=held`);
+    const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+    for (const heading of ["Pick an agent", "Pick a look"]) {
+      await dialog.getByRole("heading", { name: heading, exact: true }).waitFor();
+      await dialog.locator(".setup-foot").getByRole("button", { name: "Continue", exact: true }).click();
+    }
+    const side = dialog.locator(".setup-side-phone");
+    await side.getByRole("tab", { name: /Tailscale/ }).click();
+    await side.getByRole("img", { name: /^QR code that pairs a phone with code/ }).waitFor();
+    await side.getByRole("tab", { name: /^Anywhere/ }).click();
+    await side.locator(".setup-qr-panel:visible").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => (globalThis as { herdrDemoReleasePairing?: () => boolean }).herdrDemoReleasePairing!()), true, "a pairing was waiting to be let go");
+    await side.getByRole("tab", { name: /Tailscale/ }).click();
+    const panel = side.locator(".setup-qr-panel:visible");
+    await panel.getByRole("status").filter({ hasText: "Paired: Living-room iPad." }).waitFor({ timeout: 5000 });
+    assert.equal(await panel.getByRole("button", { name: "New code", exact: true }).count(), 1, "the way paired while hidden offers New code, not the code the phone used");
+    await context.close();
+    console.log("PASS a phone paired while its way was hidden is said once the way is shown again (1920x1080)");
   }
 
 } finally {

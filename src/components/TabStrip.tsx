@@ -17,7 +17,7 @@ import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { STRIP_AT_REST, stripPlaced, stripScrolled, stripSelected, type StripScroll } from "../lib/tabStripScroll.ts";
 import { TAB_MIN_WIDTH, tabsInRow } from "../lib/tabOverflow.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "../lib/paneRegion.ts";
-import { CRAMPED_QUERY, paneInput, SOLO_PANE_QUERY, tabRowHidden } from "../lib/paneCanvas.ts";
+import { CRAMPED_QUERY, paneInput, SOLO_PANE_QUERY, tabRowHidden, withoutTabTwins } from "../lib/paneCanvas.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { moveDestinations } from "../lib/layoutTargets.ts";
 import { useAppLayout, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
@@ -26,7 +26,8 @@ import { usePaneLocked } from "../lib/paneLocks.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useTabReorder } from "../lib/useTabReorder.ts";
-import { indicatorGlyph, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
+import { indicatorGlyph, knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
+import { useSidebarActivity } from "../lib/sidebarActivity.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -72,15 +73,16 @@ export interface TabStripProps {
   phoneRow?: boolean;
 }
 
-const LONG_PRESS_MS = 450;
-const LONG_PRESS_SLOP = 8;
+export const LONG_PRESS_MS = 450;
+export const LONG_PRESS_SLOP = 8;
 /** the click a lifted long press still sends is the press's, not a pick; a later one (a key, a mouse) is a pick again */
-const LONG_PRESS_CLICK_MS = 600;
+export const LONG_PRESS_CLICK_MS = 600;
 
 export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNewTab, onNewTerminal, onMoveToWorkspace, paneActions, panelId = PANE_TABPANEL_ID, splitDrag = false, renameRequest = null, onRenameHandled, closeRequest = null, onCloseHandled, end, inHeader = false, sheet = null, onSheetClose, browserTabs = false, closable = true, phoneRow = false }: TabStripProps) {
   const t = useT();
   const { settings } = useSettings();
   const machineId = useMachineId();
+  const activity = useSidebarActivity();
   // a tab holding a locked pinned agent (lib/paneLocks.ts) is closed from no button, key or click here
   const paneLocked = usePaneLocked(machineId);
   const pressPane = useContext(PanePressContext);
@@ -164,6 +166,16 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
   const panes = rosterPanes(snapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id), selectedPane.pane_id);
   // The snapshot order is authoritative; number identifies a tab and does not change on a move.
   const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
+  // every tab still open on this PC: a tab moved to another workspace keeps its unfinished name
+  const tabIds = snapshot.tabs.map((tab) => tab.tab_id).join("\n");
+  // herdr numbers a new tab after the highest one left, so a closed tab's id comes back: its unfinished name must not come back with it
+  useEffect(() => {
+    const open = new Set(tabIds.split("\n"));
+    for (const key of renameDraftStore.keys()) {
+      const [keyOwner, tabId] = JSON.parse(key) as [string, string];
+      if (keyOwner === owner && !open.has(tabId)) renameDraftStore.delete(key);
+    }
+  }, [owner, tabIds]);
   const moveToWorkspace = (tab: HerdrTab, targetWorkspaceId: string): void => {
     setError(null);
     void onMoveToWorkspace?.(tab.tab_id, targetWorkspaceId).catch((reason: unknown) => setError(routeMissing(reason) ? t("This PC's bridge does not offer this yet") : t("Move failed: {reason}", { reason: said(reason) })));
@@ -463,7 +475,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const pane = opens?.agent ? opens : panesOf(tab).find((candidate) => candidate.agent);
     return cageOf(pane) ? "Claude Cage" : pane?.display_agent?.trim() || pane?.agent || null;
   };
-  const statusOf = (tab: HerdrTab): KnownStatus => rollupStatus(panesOf(tab).map((pane) => paneStatus(pane as HerdrPane)));
+  const statusOf = (tab: HerdrTab): KnownStatus => rollupStatus(panesOf(tab).map((pane) => activity.status(machineId, pane as HerdrPane)));
   const statusMark = (status: KnownStatus): ReactNode => settings.statusIndicators === "classic"
     ? <span className="tab-strip-dot" data-status={status} aria-hidden="true" />
     : <span className="tab-strip-dot tab-strip-glyph" data-status={status} aria-hidden="true">{indicatorGlyph(status, settings.statusIndicators)}</span>;
@@ -524,7 +536,9 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const own = snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id);
     const what = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
     // a turn that waits on its background work would lose that work too
-    const busy = panesOf(tab).some((pane) => { const status = paneStatus(pane as HerdrPane); return status === "working" || status === "blocked" || status === "waiting"; });
+    // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
+    const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
+    const busy = panesOf(tab).some((pane) => atWork(paneStatus(pane as HerdrPane)) || atWork(knownStatus(activity.status(machineId, pane as HerdrPane))));
     if (tabs.length > 1 && !busy) {
       void close(tab).catch((reason: unknown) => setError(t("Close failed: {reason}", { reason: said(reason) })));
       return;
@@ -618,8 +632,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     // the pane's actions list the tab's panes too where the tab row counts as hidden (the header's tabs): once is enough
     const listed = [...tabItems, ...paneList];
     const paneItems = touch && tab.tab_id === selectedPane.tab_id
-      ? (paneActions?.(selectedPane.pane_id) ?? []).filter((item) => !listed.some((own) => own.id === item.id) && (!soloPanes
-        || (item.id === "zoom" ? layout?.zoomed : item.id !== "split-right" && item.id !== "split-down"))) : [];
+      ? withoutTabTwins((paneActions?.(selectedPane.pane_id) ?? []).filter((item) => !listed.some((own) => own.id === item.id) && (!soloPanes
+        || (item.id === "zoom" ? layout?.zoomed : item.id !== "split-right" && item.id !== "split-down" && item.id !== "bring-pane"))), [...tabItems, ...(paneActions?.(selectedPane.pane_id) ?? [])], panesOf(tab).length === 1) : [];
     const groups: RowMenuItem[][] = [
       paneList,
       paneItems,

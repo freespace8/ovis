@@ -1,7 +1,7 @@
 /** Account-list admission lifecycle: durable holds, expiry, and guarded readmission. */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { accountDeviceId } from "../../shared/account-records.ts";
+import { accountDeviceId, newRecordId } from "../../shared/account-records.ts";
 import { accountLabel } from "../../shared/account-asker.ts";
 import type { SnapshotDevice, UsedReport } from "../../shared/account-snapshot.ts";
 import { writePrivateState } from "../private-state.ts";
@@ -9,15 +9,12 @@ import type { RemovalEvidence } from "./removal-evidence.ts";
 import { rowDrop } from "./row-drop-evidence.ts";
 import { expiresAt } from "./row-expiry.ts";
 import type { Readmission } from "./readmission.ts";
-import type { WitnessedRow } from "./witness.ts";
 import { firstDevice, holdSecondsLeft, JOIN_HOLD_MS, mayEndHold, type Sayer } from "./join-hold.ts";
 import { CLEARED, loadAccountDevices, type DevicesFile, type AccountRow, type AccountRowPorts, type AccountRowSource, type AccessAnswer, type DropReason, type JournalEntry, type ListCommit } from "./account-device-state.ts";
 export type { AccountRow, AccountRowPorts, AccountRowSource, AccessAnswer, DropReason, JournalEntry, ListCommit } from "./account-device-state.ts";
 export { accountRowsFor } from "./account-row-source.ts";
 
 export const ACCOUNT_DEVICES_FILE = "account-devices.json";
-/** The name a row of the list's devices has while this PC has not opened the name the list sealed for it (list-follow.ts LIST_DEVICE_LABEL). */
-const PLACEHOLDER_LABEL = "Device";
 export const ACCOUNT_DEVICES_MAX = 100;
 /** Section 5: a row this PC saw no sign-in of for this many days expires here, whatever the service says. */
 /** T56: with no whole read for this long, every account-joined row waits for one again. */
@@ -64,6 +61,8 @@ export class AccountDeviceStore implements AccountRowSource {
   blocked(): string | null { return this.error; }
 
   missing(): boolean { return !existsSync(this.path); }
+
+  account(): string | null { return this.file.account; }
 
   rows(): readonly AccountRow[] { return this.error === null ? this.file.devices : []; }
 
@@ -139,6 +138,7 @@ export class AccountDeviceStore implements AccountRowSource {
     if (row.state === "expired") return { refused: "expired" };
     if (this.ports.serviceStep2Off?.() || (this.waiting.has(id) && this.release(row) === null)) return { refused: "catching_up" };
     if (row.state === "live") return { ok: true };
+    if (row.approval && row.hold_until !== null) return { refused: "approval", request: row.approval };
     const seconds = holdSecondsLeft(row.hold_until === null ? null : Date.parse(row.hold_until), this.ports.now());
     if (seconds === null || seconds > 0) return { refused: "join_hold", seconds };
     if (!this.admits(row.key)) {
@@ -153,10 +153,28 @@ export class AccountDeviceStore implements AccountRowSource {
   /** T53/T57: the timer can make the row live, but cannot decide its notice. */
   itsMe(id: string, sayer: Sayer): boolean {
     const row = this.row(id);
+    if (row?.approval) return false;
     if (!row || (row.state === "hold" && row.hold_until === null) || !mayEndHold(sayer, { key: row.key, no: row.no, admitNo: row.origin.admit_no }, this.ports.now())) return false;
     if (!this.admits(row.key)) return false;
     this.ports.journal({ kind: "its_me", key: row.key, row: row.id, account: this.file.account, no: row.origin.admit_no, by: sayer.key });
     if (row.state === "hold") this.goLive(id);
+    return true;
+  }
+
+  /** The service has closed this request. A retrying phone learns its replacement from access(). */
+  renewListedApproval(key: string, request: string): void {
+    const row = this.rowsByKey(key)[0];
+    if (row?.state !== "hold" || row.approval !== request) return;
+    this.write({ ...this.file, devices: this.file.devices.map(r => r === row ? { ...r, approval: newRecordId() } : r) });
+  }
+
+  /** Only the current, published admission can be answered. It must still pass every local guard. */
+  allowListed(key: string, request: string, by: string | null): boolean {
+    const row = this.rowsByKey(key)[0];
+    if (!row || row.approval !== request || row.hold_until === null || row.state !== "hold" ||
+      this.waiting.has(row.id) || this.ports.serviceStep2Off?.() || expiresAt(row) <= this.ports.now() || !this.admits(key)) return false;
+    this.ports.journal({ kind: "allow", key, row: row.id, account: this.file.account, no: row.origin.admit_no, by: by ?? "pc" });
+    this.goLive(row.id);
     return true;
   }
 
@@ -166,22 +184,6 @@ export class AccountDeviceStore implements AccountRowSource {
     const row = this.rows().find((candidate) => candidate.id === id && candidate.state === "live");
     if (!row || row.last_signin_day === today) return;
     this.write({ ...this.file, devices: this.file.devices.map((candidate) => candidate.id === id ? { ...candidate, last_signin_day: today } : candidate) });
-  }
-
-  /**
-   * Read only, for the record of how long each key has been let in (witness.ts): every row that is out of its hold and
-   * stands, and whether it lets its key in right now, as `access` would. A row that waits for a whole read stands and
-   * lets nobody in, unless a release a person at this PC gave lets that row in meanwhile; with Step 2 off here no row
-   * does. null for a file that cannot be used, which is no word that its rows are gone.
-   */
-  witnessed(): readonly WitnessedRow[] | null {
-    if (this.error !== null) return null;
-    const now = this.ports.now();
-    const off = this.ports.serviceStep2Off?.() === true;
-    return this.file.devices.filter((row) => row.state === "live" && expiresAt(row) > now).map((row) => {
-      const seen = row.last_signin_day === null ? NaN : Date.parse(row.last_signin_day);
-      return { key: row.key, lets: !off && (!this.waiting.has(row.id) || this.release(row) !== null), seen: Number.isFinite(seen) ? Math.floor(seen / 1000) : null };
-    });
   }
 
   /** P9: the days this PC saw each row used, for page 0 of the next read; an admission alone is no use. */
@@ -199,7 +201,11 @@ export class AccountDeviceStore implements AccountRowSource {
       this.ports.journal(this.dropEntry(row, this.file.account, "expired"));
     }
     const ids = new Set(idle.map((row) => row.id));
-    if (ids.size > 0) this.write({ ...this.file, devices: this.file.devices.map((row) => ids.has(row.id) ? { ...row, state: "expired", hold_until: null } : row) });
+    if (ids.size > 0) this.write({ ...this.file, devices: this.file.devices.map((row) => {
+      if (!ids.has(row.id)) return row;
+      const { approval: _ended, ...expired } = row;
+      return { ...expired, state: "expired", hold_until: null };
+    }) });
     // Expiry ends this admission. A later proved readmission reuses its id, not its catch-up wait.
     for (const id of ids) this.waiting.delete(id);
     return idle.map((row) => row.key);
@@ -264,24 +270,21 @@ export class AccountDeviceStore implements AccountRowSource {
 
   /**
    * Applies a whole read's list: drops what it no longer names, then admits what it newly names and the guards let in.
-   * `settled`: the keys whose coming in is no news to a person at this PC, who has just taken the list as the
-   * account's (the PC pinned its signed list) or let that very device in here: they come in with no join hold.
    */
-  commitList(list: ListCommit, readmission?: Readmission, settled: (key: string) => boolean = () => false): { admitted: string[]; dropped: string[] } {
+  commitList(list: ListCommit, readmission?: Readmission): { admitted: string[]; dropped: string[] } {
     this.admittedNow = [];
-    try { return this.commit(list, readmission, settled); } finally {
+    try { return this.commit(list, readmission); } finally {
       const rows = this.admittedNow;
       this.admittedNow = null;
       this.tellAdmitted(rows);
     }
   }
 
-  private commit(list: ListCommit, readmission: Readmission | undefined, settled: (key: string) => boolean): { admitted: string[]; dropped: string[] } {
+  private commit(list: ListCommit, readmission: Readmission | undefined): { admitted: string[]; dropped: string[] } {
     this.usable();
     const removed = new Set(list.removed.map((gone) => gone.key));
     const eligible = new Map(list.devices.filter((entry) => entry.eligible && !removed.has(entry.key)).map((entry) => [entry.key, entry]));
     const sameAccount = this.file.account === null || this.file.account === list.account;
-    if (sameAccount) this.move(list.moved ?? [], eligible);
     const stillListed = new Set(list.devices.map(entry => entry.key));
     const leaving = this.file.devices.filter(row => !sameAccount || removed.has(row.key) ||
       (!eligible.has(row.key) && !(row.state === "expired" && stillListed.has(row.key))));
@@ -299,12 +302,8 @@ export class AccountDeviceStore implements AccountRowSource {
       this.write({ ...this.file, devices: this.file.devices.map((candidate) => candidate.id === row.id ? { ...candidate, hold_until: candidate.hold_until === null ? null : until } : candidate) });
     }
 
-    // rows admitted from here on belong to this read's account and snapshot. A row still named by the list's placeholder
-    // (its name was not open to this PC when it came in) takes the name the list gives it now; one a person named stays
-    // (the list's commits alone: a PC that follows no list keeps the labels its rows came in with)
-    const named = new Map(list.names === true ? list.devices.filter((entry) => entry.label !== PLACEHOLDER_LABEL).map((entry) => [entry.key, entry.label]) : []);
-    const devices = this.file.devices.map((row) => row.label === PLACEHOLDER_LABEL && named.has(row.key) ? { ...row, label: named.get(row.key)! } : row);
-    this.write({ ...this.file, devices, account: list.account, snapshot: list.snapshot, version: list.version });
+    // rows admitted from here on belong to this read's account and snapshot
+    this.write({ ...this.file, account: list.account, snapshot: list.snapshot, version: list.version });
 
     const admitted: string[] = [];
     this.republish();
@@ -315,9 +314,6 @@ export class AccountDeviceStore implements AccountRowSource {
       const existing = this.file.devices.find((row) => row.key === entry.key);
       if (existing) {
         if (slot && sameAccount && readmission?.(existing, list.account) && this.readmit(entry.key, list)) admitted.push(entry.key);
-        // a person has just let this very key in: a row a read made for it a moment before waits no longer either.
-        // Its row is there already and takes no notice, so this holds while no notice can be made too
-        else if (existing.state === "hold" && settled(entry.key)) this.goLive(existing.id);
         continue;
       }
       if (!slot) continue;
@@ -329,28 +325,9 @@ export class AccountDeviceStore implements AccountRowSource {
         key: entry.key, listKeys, removedKeys: [...removed], othersEver: first.othersEver(), firstListKey: first.listKey(),
         otherRows: first.otherRows() || this.file.devices.some((row) => row.key !== entry.key),
       });
-      if (this.admit(entry, bypass || settled(entry.key))) admitted.push(entry.key);
+      if (this.admit(entry, bypass)) admitted.push(entry.key);
     }
     return { admitted, dropped };
-  }
-
-  /**
-   * A device that handed its place on to another key of its own keeps its row here, under the key it is in by now: the
-   * same name, age and admission, with no new hold and no notice, as it is the same device; a hold it is still in goes on. Its sessions under the key it
-   * handed over end as a row that changed under them, and it signs in again with the other.
-   */
-  private move(moved: NonNullable<ListCommit["moved"]>, eligible: ReadonlyMap<string, SnapshotDevice>): void {
-    for (const { from, to } of moved) {
-      const row = this.file.devices.find((candidate) => candidate.key === from && candidate.state !== "expired");
-      if (row === undefined || !eligible.has(to) || this.file.devices.some((candidate) => candidate.key === to)) continue;
-      if (this.ports.heldByDevicesJson(to) || !this.admits(to)) continue;
-      // while the row still stands under its old id, so each of its sessions ends as `auth_changed`
-      this.ports.closeSessions(row.id, "list");
-      const id = accountDeviceId(this.serverId, to);
-      // the same device: a hold it is still in goes on, and so does a wait for a whole read, which this commit then ends
-      this.write({ ...this.file, devices: this.file.devices.map((candidate) => candidate === row ? { ...row, id, key: to } : candidate) });
-      if (this.waiting.delete(row.id)) this.waiting.add(id);
-    }
   }
 
   /** The PC's account was cleared or its relay identity reset (T44): every account-joined row goes. */
@@ -372,10 +349,12 @@ export class AccountDeviceStore implements AccountRowSource {
     if (!first.othersEver()) first.setOthersEver();
     const now = this.ports.now();
     const origin = this.ports.admitOrigin(now);
+    const approval = this.ports.requiresApproval?.() ? newRecordId() : undefined;
     const row: AccountRow = {
       id: accountDeviceId(this.serverId, entry.key), key: entry.key, no: entry.no, label: entry.label,
       origin,
-      confirmed_at: origin.at, last_signin_day: null, state: bypass ? "live" : "hold", hold_until: null,
+      confirmed_at: origin.at, last_signin_day: null, state: bypass && !approval ? "live" : "hold", hold_until: null,
+      ...(approval ? { approval } : {}),
     };
     const standing = this.ports.admitListedRows(() => {
       this.ports.journal({ kind: "admit", key: row.key, row: row.id, account: this.file.account, no: row.origin.admit_no, label: row.label,
@@ -431,7 +410,11 @@ export class AccountDeviceStore implements AccountRowSource {
   }
 
   private goLive(id: string): void {
-    this.write({ ...this.file, devices: this.file.devices.map((row) => row.id === id && row.state === "hold" ? { ...row, state: "live", hold_until: null } : row) });
+    this.write({ ...this.file, devices: this.file.devices.map((row) => {
+      if (row.id !== id || row.state !== "hold") return row;
+      const { approval: _answered, ...live } = row;
+      return { ...live, state: "live", hold_until: null };
+    }) });
   }
 
   private usable(): void {

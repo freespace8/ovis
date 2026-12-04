@@ -3,16 +3,19 @@ import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../claude-input.ts";
-import { type AdapterOptions, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
+import { type AdapterOptions, DRAFT_HOLD_MS, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
 import { SeenMarker } from "./seen-label.ts";
 import { encodeFrame, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "./connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { adapterAddress } from "./pipe.ts";
 import { parseCheckouts } from "./worktrees.ts";
+import { readCore } from "./layout-ops.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
-import type { HcTerminal } from "./snapshot.ts";
+import { type HcTerminal, LAYOUT_DOC } from "./snapshot.ts";
+import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -21,7 +24,7 @@ class FakeCore implements HcTransport {
   readonly exited: Promise<unknown>;
   readonly typed: { channel: number; text: string }[] = [];
   readonly closed: number[] = [];
-  readonly calls: { method: string; params: Record<string, unknown> }[] = [];
+  readonly calls: { id?: number; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
   killed = false;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -41,7 +44,7 @@ class FakeCore implements HcTransport {
     if (this.plain) {
       this.plain = false;
       if (!this.answerHello) return;
-      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [] } })}\n`));
+      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [], ...this.handlers["hello"]?.({}) as object | undefined } })}\n`));
       return;
     }
     this.frames(bytes);
@@ -76,14 +79,22 @@ class FakeCore implements HcTransport {
       }
       return;
     }
-    const message = JSON.parse(new TextDecoder().decode(payload)) as { id: number; method: string; params: Record<string, unknown> };
-    this.calls.push({ method: message.method, params: message.params });
+    const message = JSON.parse(new TextDecoder().decode(payload)) as { id?: number; method: string; params: Record<string, unknown> };
+    this.calls.push({ id: message.id, method: message.method, params: message.params });
+    // a notification ($/cancelRequest) is never answered
+    if (message.id === undefined) return;
     const handler = this.handlers[message.method];
-    const reply = handler
-      ? (() => { try { return { result: handler(message.params) }; } catch (error) { return { error: { code: -32000, message: String(error), data: { kind: (error as { kind?: string }).kind ?? "not_found" } } }; } })()
-      : { error: { code: -32601, message: `no ${message.method}`, data: { kind: "unknown_method" } } };
-    this.controller.enqueue(Buffer.concat([encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply })), this.replyTail]));
-    this.replyTail = new Uint8Array(0);
+    const failed = (error: unknown) => ({ error: { code: -32000, message: String(error), data: { kind: (error as { kind?: string }).kind ?? "not_found" } } });
+    const answer = (reply: object) => {
+      this.controller.enqueue(Buffer.concat([encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply })), this.replyTail]));
+      this.replyTail = new Uint8Array(0);
+    };
+    if (!handler) { answer({ error: { code: -32601, message: `no ${message.method}`, data: { kind: "unknown_method" } } }); return; }
+    let result: unknown;
+    try { result = handler(message.params); } catch (error) { answer(failed(error)); return; }
+    // a handler's promise is answered when it settles, as hc answers a send it held
+    if (result instanceof Promise) void result.then((value: unknown) => answer({ result: value }), (error: unknown) => answer(failed(error)));
+    else answer({ result });
   }
 }
 
@@ -158,6 +169,55 @@ async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {
 }
 
 describe("herdr-core adapter", () => {
+  it("refreshes the host logout warning from server.status instead of keeping the hello result", async () => {
+    let safe: boolean | null = false;
+    let failed = false;
+    const { socket } = await setup([terminal("t1")], {
+      hello: () => ({ version: "0.1.23", keeps_running_after_logout: false, logout_linger_user: "old-user" }),
+      "server.status": () => {
+        if (failed) throw Object.assign(new Error("status timed out"), { kind: "timeout" });
+        return { keeps_running_after_logout: safe, logout_linger_user: "current-user" };
+      },
+    });
+    expect(await sessionSnapshot(socket)).toMatchObject({ logout_warning: { linger_user: "current-user" } });
+    failed = true;
+    expect(await sessionSnapshot(socket)).toMatchObject({ logout_warning: { linger_user: "current-user" } });
+    failed = false;
+    safe = true;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+    safe = null;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+    failed = true;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+  });
+  it("keeps the line when the core says nothing for a while during a read with the logout probe", async () => {
+    const held = Promise.withResolvers<void>();
+    const later = <T>(value: T) => held.promise.then(() => value);
+    const core = new FakeCore({
+      hello: () => ({ version: "0.1.23" }),
+      "terminal.list": () => later({ terminals: [], hidden_finished: 0 }),
+      "doc.get": () => later({ value: null, version: 0 }),
+      "server.status": () => later({ keeps_running_after_logout: false, logout_linger_user: "u" }),
+    });
+    const hc = new HcConnection(() => core);
+    await hc.hello();
+    jest.useFakeTimers();
+    try {
+      const read = readCore(hc, { host: null });
+      // every call goes out synchronously once hello's answer is taken, a few microtasks on
+      for (let turn = 0; turn < 20 && !core.calls.some((call) => call.method === "server.status"); turn++) await Promise.resolve();
+      expect(core.calls.map((call) => call.method)).toContain("server.status");
+      // a core busy for a second and a half answers every call late, as a stalled transport does
+      jest.advanceTimersByTime(1500);
+      held.resolve();
+      expect((await read).shown.logout_warning).toEqual({ linger_user: "u" });
+      expect(core.killed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+      hc.close();
+    }
+  });
+
   it("refuses a second adapter on a live socket and leaves the first serving", async () => {
     const { socket, hc } = await setup([terminal("t1")]);
     await sessionSnapshot(socket);
@@ -191,12 +251,12 @@ describe("herdr-core adapter", () => {
   it("shows agy's plan review at rest, whose input box takes the reply, and its question and approvals blocked", async () => {
     const agy = (msg: string, kind: string) => ({ app: "antigravity", state: "blocked", kind, msg });
     const { socket } = await setup([
-      terminal("t1", { status: agy("Approve plan", "permission") }),
-      terminal("t2", { status: agy("Which name would you like?", "question") }),
-      terminal("t3", { status: agy("Run: rm -rf build", "permission") }),
+      terminal("t1", { status: agy("Approve plan", "permission"), status_ms: 1000 }),
+      terminal("t2", { status: agy("Which name would you like?", "question"), status_ms: 1000 }),
+      terminal("t3", { status: agy("Run: rm -rf build", "permission"), status_ms: 1000 }),
       // a question asked in those very words is still a question
-      terminal("t4", { status: agy("Approve plan", "question") }),
-    ]);
+      terminal("t4", { status: agy("Approve plan", "question"), status_ms: 1000 }),
+    ], { hello: () => ({ version: "0.1.23" }) });
     const snapshot = await sessionSnapshot(socket);
     expect(snapshot.panes.map((p) => [p.pane_id, p.agent_status, p.agent_kind ?? null, p.agent_message ?? null])).toEqual([
       ["t1", "done", null, null],
@@ -204,6 +264,7 @@ describe("herdr-core adapter", () => {
       ["t3", "blocked", "permission", "Run: rm -rf build"],
       ["t4", "blocked", "question", "Approve plan"],
     ]);
+    expect(snapshot.panes.map((pane) => pane.core_status_time)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it("sends a prompt into agy's plan review with force, and into any other blocked program without", async () => {
@@ -219,6 +280,37 @@ describe("herdr-core adapter", () => {
     ]);
   });
 
+  // hc 0.1.20+ holds a send while the terminal has a draft typed there, up to a minute; the person cannot send or
+  // clear it from Ovis while the message holds the pane, so hc is asked to drop it, and its own answer decides
+  for (const [held, outcome] of [["dropped", "input_draft"], ["begun typing", "sent"]] as const) {
+    it(`asks hc to drop a prompt it still holds after DRAFT_HOLD_MS, and answers as hc does: ${held}, ${outcome}`, async () => {
+      const arrived = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<{ turn: number }>();
+      const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
+        "terminal.send": () => { arrived.resolve(); return answer.promise; },
+      });
+      jest.useFakeTimers();
+      try {
+        const prompt = agentPrompt("t1", "hello from chat", socket).then(() => "sent", (error: unknown) => error);
+        await arrived.promise;
+        const core = cores.find((candidate) => candidate.calls.some((call) => call.method === "terminal.send"))!;
+        const send = core.calls.find((call) => call.method === "terminal.send")!;
+        const cancels = () => core.calls.filter((call) => call.method === "$/cancelRequest").map((call) => call.params);
+        jest.advanceTimersByTime(DRAFT_HOLD_MS - 1);
+        expect(cancels()).toEqual([]);
+        jest.advanceTimersByTime(1);
+        expect(cancels()).toEqual([{ id: send.id }]);
+        if (outcome === "sent") answer.resolve({ turn: 1 });
+        else answer.reject(Object.assign(new Error("send cancelled before typing"), { kind: "cancelled" }));
+        const result = await prompt;
+        if (outcome === "sent") expect(result).toBe("sent");
+        else expect(result).toMatchObject({ code: "input_draft", message: AGENT_INPUT_DRAFT_MESSAGE, fromReply: true });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  }
+
   it("refuses legacy prompts before writing to a terminal owned by an ACP keeper", async () => {
     const { socket, cores } = await setup([terminal("t1", {
       labels: { "ovis.acp": "child" }, status: { app: "codex", state: "idle" },
@@ -231,6 +323,7 @@ describe("herdr-core adapter", () => {
     let channel = 0;
     const working = { app: "antigravity", state: "working" };
     const { socket, cores } = await setup([terminal("t1"), terminal("t2")], {
+      hello: () => ({ version: "0.1.23" }),
       "events.subscribe": () => {
         channel = cores.at(-1)!.channel();
         return { channel, seq: 1, terminals: [terminal("t1", { status: working, turn: 1, labels: { "herdr.seen": "1" } }), terminal("t2", { status: working, turn: 1, labels: { "herdr.seen": "1" } })] };
@@ -247,7 +340,7 @@ describe("herdr-core adapter", () => {
     cleanups.push(() => subscription.close());
     await started.promise;
     const core = cores[0]!;
-    const blocked = (kind: string, msg: string) => ({ status: { app: "antigravity", state: "blocked", kind, msg } });
+    const blocked = (kind: string, msg: string) => ({ status: { app: "antigravity", state: "blocked", kind, msg }, status_ms: 1000 });
     core.notify(channel, "event", { seq: 2, type: "status", terminal: "t1", data: blocked("permission", "Approve plan") });
     core.notify(channel, "event", { seq: 3, type: "turn", terminal: "t1", data: { turn: 2, state: "blocked" } });
     core.notify(channel, "event", { seq: 4, type: "labels", terminal: "t1", data: { labels: { "herdr.seen": "2" } } });
@@ -1587,15 +1680,21 @@ describe("herdr-core adapter, new and closed terminals", () => {
   });
 
   it("starts a new tab in the app's space, where that space's first pane works, and one in Other terminals on its own", async () => {
-    const { socket, runs } = await living([terminal("t1", { cwd: "/repo/api" })]);
+    const { socket, runs } = await living([terminal("t1", { cwd: tmpdir() })]);
     const tab = await tabCreate({ workspaceId: "s1", label: "logs" }, socket);
-    expect(runs[0]).toMatchObject({ keep: true, cwd: "/repo/api" });
+    expect(runs[0]).toMatchObject({ keep: true, cwd: tmpdir() });
     expect(runs[0]!["labels"]).toMatchObject({ "herdr.space": "s1", "ovis.tab": "logs" });
     expect(tab.tab).toMatchObject({ workspace_id: "s1", label: "logs" });
     expect(tab.root_pane.pane_id).toBe("t2");
     await tabCreate({ workspaceId: "hc-other" }, socket);
-    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0" });
+    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0", "ovis.owner": "user" });
     await expect(tabCreate({ workspaceId: "nope" }, socket)).rejects.toMatchObject({ code: "workspace_not_found" });
+  });
+
+  it("starts a new tab at this PC's home when the folder the space's first pane worked in is gone", async () => {
+    const { socket, runs } = await living([terminal("t1", { cwd: "/nonexistent/removed-worktree" })]);
+    await tabCreate({ workspaceId: "s1" }, socket);
+    expect(runs[0]!["cwd"]).toBe(homedir());
   });
 
   it("closes a pane, a tab or a workspace by ending each of its terminals and removing its record", async () => {
@@ -1685,6 +1784,30 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "codex-1", kind: "codex", paneId: "t1", program: "launch" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
   });
 
+  it("types the agent's own file in place of its name with its args, as an alias the quoted name would not expand to (#3727)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["-zsh"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "node", argv: ["node", "/Users/me/.claude/local/node_modules/.bin/claude"] } : shell }),
+    });
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", args: ["--model", "m"], agentProgram: "/Users/me/.claude/local/claude" }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/Users/me/.claude/local/claude' '--model' 'm'\r");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1", agentProgram: "claude" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+  });
+
+  it("starts an agent given the built-in browser with its endpoint and token file in its environment, and refuses another address", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["-zsh"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "claude", argv: ["claude"] } : shell }),
+    });
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", browserDoor: { url: "http://127.0.0.1:4321", tokenFile: "/state/browser-tokens/claude-k.token" } }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/usr/bin/env' 'OVIS_BROWSER_CDP_URL=http://127.0.0.1:4321' 'OVIS_BROWSER_TOKEN_FILE=/state/browser-tokens/claude-k.token' 'claude'\r");
+    for (const url of ["http://192.168.1.4:4321", "http://127.0.0.1:4321/token"]) {
+      await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1", browserDoor: { url, tokenFile: "/state/t.token" } }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+    }
+  });
+
   it("counts an agent run through its interpreter as started, and a shell's command-not-found handler as a failed start", async () => {
     const shell = { pid: 10, name: "bash" };
     const sequence = (after: { pid: number; name: string; argv?: string[] }[]) => {
@@ -1702,6 +1825,47 @@ describe("herdr-core adapter, agents", () => {
     const failed = await posix([missing.record], { "terminal.get": missing.get });
     missing.holder.cores = failed.cores;
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+  });
+
+  it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
+    const loading = [{ pid: 12, name: "conda", argv: ["/opt/miniconda3/bin/conda", "shell.zsh", "hook"] }, shell, { pid: 13, name: "git", argv: ["git", "-C", "/Users/me/src/claude-tools", "status"] }, shell];
+    const after = [...loading, { pid: 14, name: "claude" }];
+    let seen = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? after[Math.min(seen++, after.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+    expect(seen).toBe(after.length);
+    // a handler that names the command inside one argument still ends the start at once
+    const handler = [{ pid: 12, name: "zsh", argv: ["/usr/local/bin/notfound", "zsh: command not found: amp"] }, shell];
+    let looks = 0;
+    const missing = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: missing.cores[0]?.typed.length ? handler[Math.min(looks++, handler.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, missing.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(looks).toBe(2);
+  });
+
+  it("confirms installer-launched Hermes on macOS even when hc names the process Python", async () => {
+    const shell = { pid: 10, name: "zsh", argv: ["/bin/zsh"] };
+    const record = terminal("t1", { pid: 10, argv: shell.argv, foreground: shell });
+    const launcher = { pid: 11, name: "Python", argv: [...hermesLauncherArgv] };
+    let checks = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length && checks++ === 0 ? launcher : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "hermes-1", kind: "hermes", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+  });
+
+  it("confirms a cmd launch when Command Code renames itself command-code", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? { pid: 11, name: "command-code", argv: ["command-code"] } : shell }),
+    });
+    await expect(agentStart({ name: "cmd-1", kind: "cmd", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started" });
   });
 
   it("lets what is typed after a start reach the pane while the start waits for its agent", async () => {
@@ -1728,6 +1892,16 @@ describe("herdr-core adapter, agents", () => {
     holder.cores = ready.cores;
     await agentStart({ name: "cursor-1", kind: "cursor", paneId: "t1" }, ready.socket);
     expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'cursor-agent'\r");
+  });
+
+  it("types Kiro's command, kiro-cli, for the kind kiro", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const holder: { cores: FakeCore[] } = { cores: [] };
+    const ready = await posix([record], { "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 11, name: "kiro-cli" } : shell }) });
+    holder.cores = ready.cores;
+    await agentStart({ name: "kiro-1", kind: "kiro", paneId: "t1" }, ready.socket);
+    expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'kiro-cli'\r");
   });
 
   it("refuses a pane with a program in front, a kind that is no command, and an argument with a control character", async () => {
@@ -1841,6 +2015,24 @@ describe("herdr-core adapter, agents", () => {
     expect(kinds).toContain("codex");
     expect(kinds).not.toContain("omo");
     expect(kinds).toContain("cmd");
+  });
+
+  it("starts Command Code and names the pane from its process title", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const title = { pid: 11, name: "command-code" };
+    let typed = () => "";
+    let looks = 0;
+    const ready = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: typed() === "" ? shell : looks++ === 0 ? { pid: 12, name: "node", argv: ["node", "/srv/app/cmd.js"] } : title }),
+      "terminal.list": () => ({ terminals: [{ ...record, foreground: looks > 1 ? title : shell }] }),
+    });
+    typed = () => ready.cores[0]!.typed.map((write) => write.text).join("");
+
+    await agentStart({ name: "cmd-1", kind: "cmd", paneId: "t1", program: "/opt/agent tools/cmd", args: ["a b"] }, ready.socket);
+
+    expect(typed()).toBe("\u0015'/opt/agent tools/cmd' 'a b'\r");
+    expect((await sessionSnapshot(ready.socket)).panes[0]?.agent).toBe("cmd");
   });
 });
 
@@ -2101,8 +2293,57 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect(await splitRun("/nonexistent/only-on-lab", "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
   });
 
-  it("splits a pane that reports no folder into a shell given none", async () => {
-    expect(await splitRun("")).not.toHaveProperty("cwd");
+  const tabRun = async (folder: string, given: { cwd?: string } = {}, machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`, { cwd: folder, labels: { "herdr.space": "S", "herdr.tab": "T" } })];
+    const { socket } = await setup(terminals, {
+      ...documents().handlers,
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("tab.create", { workspace_id: "S", ...given }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a new tab in the folder its caller gives, also when the space's first pane's folder is gone", async () => {
+    expect((await tabRun("/nonexistent/removed-worktree", { cwd: "/nonexistent/given" }))["cwd"]).toBe("/nonexistent/given");
+  });
+
+  it("starts a new tab on another machine in its first pane's folder, which this PC's disk does not hold", async () => {
+    expect(await tabRun("/nonexistent/only-on-lab", {}, "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
+  });
+
+  it("splits a pane that reports no folder into a shell at this PC's home, not where the server runs", async () => {
+    expect((await splitRun(""))["cwd"]).toBe(homedir());
+  });
+
+  const workspaceRun = async (machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`)];
+    const { socket } = await setup(terminals, {
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("workspace.create", { label: "web" }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a workspace given no folder at this PC's home, not where the server runs", async () => {
+    expect((await workspaceRun())["cwd"]).toBe(homedir());
+  });
+
+  it("starts a workspace given no folder on another machine where its core starts it", async () => {
+    expect(await workspaceRun("lab")).not.toHaveProperty("cwd");
   });
 
   it("writes again at the new version when another writer came first, once", async () => {
@@ -2156,13 +2397,49 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect((await sessionSnapshot(socket)).layouts[0]).toMatchObject({ zoomed: false });
   });
 
-  it("moves a pane beside another tab's pane in no tab of its own and refuses where the Herdr app arranges", async () => {
-    const { socket, store } = await core([labeled("t1"), labeled("t2"), labeled("t3", "S", "U")]);
-    expect(await paneMoveBeside("t1", "t3", "right", socket)).toEqual({ changed: false, reason: "cross_tab" });
-    await expect(herdrRpc("pane.move", { pane_id: "t1", destination: { type: "tab", tab_id: "U", target_pane_id: "t3", split: "right" } }, socket)).rejects.toMatchObject({ code: "unsupported" });
-    expect(store.writes).toEqual([]);
+  it("brings a pane of another tab beside a pane by its labels and one edit, the rest of its tab staying, and refuses where the Herdr app arranges", async () => {
+    // the tabs as Ovis's splits left them
+    const store = documents();
+    store.docs.set("ovis-layout", { version: 1, value: { schema: 1, workspaces: [
+      { id: "S", tabs: [
+        { id: "T", zoomed: null, root: { split: "right", ratio: 0.5, first: { leaf: "t1" }, second: { leaf: "t2" } } },
+        { id: "U", zoomed: null, root: { split: "down", ratio: 0.5, first: { leaf: "t3" }, second: { leaf: "t4" } } },
+      ] },
+      { id: "R", tabs: [{ id: "V", zoomed: null, root: { leaf: "t5" } }] },
+    ] } });
+    const { socket, terminals } = await core([labeled("t1"), labeled("t2"), labeled("t3", "S", "U"), labeled("t4", "S", "U"), labeled("t5", "R", "V")], store);
+    const tabOf = async (tab: string) => Object.fromEntries((await sessionSnapshot(socket)).layouts.find((layout) => layout.tab_id === tab)!.panes.map((pane) => [pane.pane_id, pane.rect]));
+    // t3 leaves a tab of two: t4 stays there, and t3 takes half of t1's place, its terminal and id kept
+    expect(await paneMoveBeside("t3", "t1", "right", socket)).toEqual({ changed: true, reason: null });
+    expect(store.writes).toHaveLength(1);
+    expect(terminals.find((entry) => entry.address === "t3")!.labels).toMatchObject({ "herdr.space": "S", "herdr.tab": "T" });
+    expect(await tabOf("T")).toEqual({ t1: { x: 0, y: 0, width: 250, height: 1000 }, t3: { x: 250, y: 0, width: 250, height: 1000 }, t2: { x: 500, y: 0, width: 500, height: 1000 } });
+    expect(Object.keys(await tabOf("U"))).toEqual(["t4"]);
+    // t5 was its workspace's one pane: the tab and the workspace it leaves are gone, as herdr answers
+    const moved = await herdrRpc<{ move_result: { changed: boolean; pane: { pane_id: string; tab_id: string }; closed_tab_id: string | null; closed_workspace_id: string | null } }>("pane.move", { pane_id: "t5", destination: { type: "tab", tab_id: "T", target_pane_id: "t2", split: "down" } }, socket);
+    expect(moved.move_result).toMatchObject({ changed: true, pane: { pane_id: "t5", tab_id: "T" }, closed_tab_id: "V", closed_workspace_id: "R" });
+    expect((await tabOf("T"))["t5"]).toEqual({ x: 500, y: 500, width: 500, height: 500 });
+    expect((await sessionSnapshot(socket)).workspaces.map((workspace) => workspace.workspace_id)).toEqual(["S"]);
+    const writes = store.writes.length;
     store.docs.set("herdr-app", { value: { spaces: [] }, version: 1 });
-    await expect(paneMoveBeside("t1", "t2", "down", socket)).rejects.toMatchObject({ code: "unsupported" });
+    await expect(paneMoveBeside("t4", "t1", "down", socket)).rejects.toMatchObject({ code: "unsupported" });
+    expect(store.writes).toHaveLength(writes);
+    expect(terminals.find((entry) => entry.address === "t4")!.labels).toMatchObject({ "herdr.tab": "U" });
+  });
+
+  it("says a pane another move took elsewhere between its labels and the edit was not moved, never that it is beside the target", async () => {
+    const store = documents();
+    let held: HcTerminal[] = [];
+    const read = store.handlers["doc.get"];
+    // the first read of Ovis's document after t3 is labeled into T: another client has just labeled it back into U
+    store.handlers["doc.get"] = (params) => {
+      const at = held.findIndex((entry) => entry.address === "t3");
+      if (params["name"] === "ovis-layout" && at !== -1 && held[at]!.labels?.["herdr.tab"] === "T") held[at] = { ...held[at]!, labels: { ...held[at]!.labels, "herdr.tab": "U" } };
+      return read(params);
+    };
+    const { socket, terminals } = await core([labeled("t1"), labeled("t3", "S", "U"), labeled("t4", "S", "U")], store);
+    held = terminals;
+    await expect(herdrRpc("pane.move", { pane_id: "t3", destination: { type: "tab", tab_id: "T", target_pane_id: "t1", split: "right" } }, socket)).rejects.toMatchObject({ code: "pane_not_moved" });
     expect(store.writes).toEqual([]);
   });
 
@@ -2306,6 +2583,12 @@ describe("herdr-core adapter, Ovis's layout document", () => {
       });
     }
 
+    it("brings a pane of another tab in after the edit that finds it outside: its labels, then the edit, then the snapshot", async () => {
+      const { answer, steps } = await callsOf("pane.move", { pane_id: "t3", destination: { type: "tab", tab_id: "A1", target_pane_id: "t1", split: "right" } });
+      expect(answer).toMatchObject({ move_result: { changed: true, closed_tab_id: "A2", closed_workspace_id: null } });
+      expect(steps).toEqual([...EDIT_UNCHANGED, ...SNAPSHOT, "terminal.get", "terminal.label", ...EDIT, ...SNAPSHOT]);
+    });
+
     it("reads Ovis's document before the terminals in every edit it writes", async () => {
       for (const [method, params] of edits) {
         const { steps } = await callsOf(method, params);
@@ -2395,6 +2678,45 @@ describe("herdr-core adapter, Ovis's layout document", () => {
 describe("another machine of the core, as its own PC (#2497)", () => {
   const listed = () => [terminal("t5", { cwd: "/here" }), terminal("lab/t1", { cwd: "/there", pid: 41, foreground: { name: "bash", pid: 41 } }), terminal("lab/t2", { parent: "lab/t1" }), terminal("vps/t1")];
   const LAB_LAYOUT = { spaces: [{ id: "lab-s1", name: "lab work", tabs: [{ id: "lab-s1t1", name: "", root: { type: "row", id: "r", children: [{ type: "block", id: "b1", content: { terminal: "t1" } }] } }] }] };
+
+  for (const [local, remote, trusted] of [
+    ["0.1.22", "0.1.23", false],
+    ["0.1.23", "0.1.18", false],
+    ["0.1.23", "0.1.23", true],
+    ["0.1.22", undefined, false],
+    ["0.1.23", undefined, true],
+  ] as const) it(`trusts status time: local ${local}, remote ${remote ?? "none"} → ${trusted}`, async () => {
+    const status = { app: "codex", state: "working" };
+    const address = remote === undefined ? "t1" : "lab/t1";
+    // A 0.1.22 hub can update the remote record's status to working without updating this timestamp.
+    const terminals = [terminal(address, { status, status_ms: 1000 })];
+    let channel = 0;
+    const { socket, cores } = await setup(terminals, {
+      hello: () => ({ version: local }),
+      "machine.list": () => ({ machines: remote === undefined ? [] : [{ name: "lab", id: "lab-id", state: "connected", version: remote }] }),
+      "events.subscribe": () => ({ channel: channel = cores.at(-1)!.channel(), seq: 1, terminals }),
+    }, undefined, remote === undefined ? undefined : "lab");
+    const pane = (await sessionSnapshot(socket)).panes[0];
+    expect(pane).toMatchObject({ pane_id: "t1", agent_status: "working" });
+    const started = Promise.withResolvers<void>();
+    const received = Promise.withResolvers<EventFrame>();
+    const sub = subscribeEvents([{ type: "pane.agent_status_changed", pane_id: "t1" }], {
+      onStarted: () => started.resolve(),
+      onEvent: (frame) => received.resolve(frame),
+    }, socket);
+    cleanups.push(() => sub.close());
+    await started.promise;
+    cores.at(-1)!.notify(channel, "event", { seq: 2, type: "status", terminal: address, data: { status: { ...status, state: "blocked" }, status_ms: 2000 } });
+    const frame = await received.promise;
+    expect(frame).toMatchObject({ data: { pane_id: "t1", agent_status: "blocked" } });
+    if (trusted) {
+      expect(pane).toMatchObject({ core_status_time: { state: "working", status_ms: 1000 } });
+      expect(frame.data).toMatchObject({ core_status_time: { state: "blocked", status_ms: 2000 } });
+    } else {
+      expect(pane).not.toHaveProperty("core_status_time");
+      expect(frame.data).not.toHaveProperty("core_status_time");
+    }
+  });
 
   it("shows only that machine's terminals, by its own addresses, laid out by its own document", async () => {
     const { socket, cores } = await setup(listed(), { "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }) }, undefined, "lab");
@@ -2505,9 +2827,11 @@ describe("another machine of the core, as its own PC (#2497)", () => {
   });
 
   it("tells no process of that machine, and opens no checkout here", async () => {
-    const { socket } = await setup(listed(), {}, undefined, "lab");
+    const { socket, cores } = await setup(listed(), {}, undefined, "lab");
     expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
+    expect(cores).toEqual([]);
     expect((await ping(socket)).layout?.worktrees).toBe(false);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.get")).toEqual([]);
     const refused = await worktreeList("lab-s1", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
     expect(refused).toBe("unsupported");
   });
@@ -2519,7 +2843,10 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       const holder: { cores: FakeCore[] } = { cores: [] };
       const ready = await setup([record], { "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 42, name: "claude" } : shell }) }, undefined, "lab", { platform, processTable: () => { throw new Error("no process table off Windows"); } });
       holder.cores = ready.cores;
-      expect((await agentManifests(ready.socket)).manifests.map((manifest) => manifest.agent)).toContain("claude");
+      const kinds = (await agentManifests(ready.socket)).manifests.map((manifest) => manifest.agent);
+      expect(kinds).toContain("claude");
+      expect(kinds).toContain("codex");
+      expect(kinds).not.toContain("cmd");
       await agentStart({ name: "x", kind: "claude", paneId: "t1" }, ready.socket);
       expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'claude'\r");
     }
@@ -2592,5 +2919,150 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       { event: "layout.updated", data: { type: "layout_updated" } },
       { event: "pane.created", data: { type: "pane_created", pane_id: "t4" } },
     ]);
+  });
+
+  it("reads a pane's place from a recent snapshot, not a list of every terminal", async () => {
+    const { socket, cores } = await setup(listed(), {
+      "terminal.read": () => ({ text: "ok", complete: true }),
+    }, undefined, "lab");
+    await sessionSnapshot(socket);
+    await paneRead({ paneId: "t1", source: "detection", format: "text" }, socket);
+    await paneRead({ paneId: "t2", source: "detection", format: "text" }, socket);
+    const counts = new Map<string, number>();
+    for (const call of cores[0]!.calls) counts.set(call.method, (counts.get(call.method) ?? 0) + 1);
+    expect(counts.get("terminal.list")).toBe(1);
+    expect(counts.get("doc.get")).toBe(2);
+    expect(counts.get("terminal.read")).toBe(2);
+  });
+});
+
+describe("reads of the core at once", () => {
+  it("share the read that begins after them, never one begun before (#5227)", async () => {
+    let terminals = [terminal("t1")];
+    let lists = 0;
+    let hold: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+    const held = Promise.withResolvers<void>();
+    const { socket } = await setup([], {
+      "terminal.list": async () => {
+        lists++;
+        const seen = terminals;
+        if (hold !== null) {
+          const release = hold;
+          hold = null;
+          held.resolve();
+          await release.promise;
+        }
+        return { terminals: seen, hidden_finished: 0 };
+      },
+    });
+    const release = Promise.withResolvers<void>();
+    hold = release;
+    const before = lists;
+    const first = sessionSnapshot(socket);
+    await held.promise;
+    // a pane opens while that read is under way: calls made now must see it
+    terminals = [terminal("t1"), terminal("t2")];
+    const later = [sessionSnapshot(socket), sessionSnapshot(socket)];
+    release.resolve();
+    expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
+    for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
+    expect(lists - before).toBe(2);
+  });
+});
+
+describe("a pane's screen read", () => {
+  const block = (id: string, address: string) => ({ type: "block", id, content: { terminal: address } });
+  const tab = (id: string, ...addresses: string[]) => ({ id, name: "", root: { type: "row", id: `${id}r`, children: addresses.map((address) => block(`${id}${address}`, address)) } });
+  const together = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1", "t2")] }] };
+  const apart = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1"), tab("s1t2", "t2")] }] };
+  const detection = (paneId: string, socket: string) => paneRead({ paneId, source: "detection", format: "text" }, socket);
+
+  it("reads only the screen while hc's events say no pane moved, ended or counted a turn, and the whole core again after one did", async () => {
+    let channel = 0;
+    let layout: unknown = together;
+    const listed = [terminal("t1"), terminal("t2")];
+    const { socket, cores } = await setup(listed, {
+      "doc.get": () => ({ value: layout, version: 1 }),
+      "terminal.read": () => ({ text: "ok", complete: true }),
+      "events.subscribe": () => {
+        channel = cores.at(-1)!.channel();
+        // t9 is never read: its status changes tell when the adapter heard every event before them
+        return { channel, seq: 1, terminals: [...listed, terminal("t9", { status: { app: "claude-code", state: "working" } })] };
+      },
+    });
+    let heard: (() => void) | null = null;
+    const started = Promise.withResolvers<void>();
+    const subscription = subscribeEvents([{ type: "pane.agent_status_changed", pane_id: "t9" }], {
+      onEvent: (frame) => { if (frame.event === "pane.agent_status_changed") heard?.(); },
+      onStarted: () => started.resolve(),
+      onClose: () => {},
+    }, socket);
+    cleanups.push(() => subscription.close());
+    await started.promise;
+    const core = cores[0]!;
+    let seq = 1;
+    let marker = "working";
+    const told = async (...events: { type: string; terminal?: string; data?: Record<string, unknown> }[]) => {
+      const done = Promise.withResolvers<void>();
+      heard = done.resolve;
+      marker = marker === "working" ? "blocked" : "working";
+      for (const event of [...events, { type: "status", terminal: "t9", data: { status: { app: "claude-code", state: marker } } }]) core.notify(channel, "event", { seq: ++seq, ...event });
+      await done.promise;
+    };
+    const lists = () => core.calls.filter((call) => call.method === "terminal.list").length;
+
+    await sessionSnapshot(socket);
+    let before = lists();
+    const first = await detection("t2", socket);
+    await detection("t1", socket);
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect(core.calls.filter((call) => call.method === "terminal.read")).toHaveLength(3);
+
+    // its title, what runs in front and the grid's size leave every pane where it is
+    await told({ type: "title", terminal: "t1", data: { title: "spinner" } }, { type: "foreground", terminal: "t1", data: { pid: 9, name: "claude" } },
+      { type: "size", terminal: "t1", data: { cols: 80, rows: 20 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(0);
+
+    // a turn counted for t1 (or a status, which hc may count one under) reads the core again for t1 alone, and that read
+    // answers for t2 as well
+    listed[0] = terminal("t1", { turn: 3 });
+    await told({ type: "status", terminal: "t1", data: { status: { app: "claude-code", state: "working" } } }, { type: "turn", terminal: "t1", data: { turn: 3 } });
+    before = lists();
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    await detection("t2", socket);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    expect(lists() - before).toBe(1);
+
+    // the app's document moved t2 into a tab of its own: its next read says where it is now
+    layout = apart;
+    await told({ type: "doc", data: { name: LAYOUT_DOC } });
+    before = lists();
+    const moved = await detection("t2", socket);
+    expect(lists() - before).toBe(1);
+    expect(moved.tab_id).not.toBe(first.tab_id);
+    const now = (await sessionSnapshot(socket)).panes.find((pane) => pane.pane_id === "t2")!;
+    expect(moved.tab_id).toBe(now.tab_id);
+
+    // t2's program ended: the core is read again for every pane (a child is placed beside its parent's tab), and t2 is gone
+    listed.splice(1, 1);
+    await told({ type: "finished", terminal: "t2", data: { reason: "exited", exit_code: 0 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(1);
+    expect(await detection("t2", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)))).toBe("pane_not_found");
+  });
+
+  it("reads the whole core for each screen while no subscription hears hc's events", async () => {
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.read": () => ({ text: "ok", complete: true }) });
+    await sessionSnapshot(socket);
+    const before = cores[0]!.calls.filter((call) => call.method === "terminal.list").length;
+    await detection("t1", socket);
+    await detection("t1", socket);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.list").length - before).toBe(2);
   });
 });

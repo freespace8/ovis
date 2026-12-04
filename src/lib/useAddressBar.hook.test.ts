@@ -1,15 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, jest, mock } from "bun:test";
-import { createElement, useLayoutEffect } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import type { Machine } from "../../shared/machines.ts";
-import type { HerdrPane, HerdrWorkspace } from "../../shared/protocol.ts";
-import { NAV_KEY, readLink, type AppLink, type CreateDraft } from "./deepLink.ts";
+import { act, createElement, Fragment, useLayoutEffect, useReducer } from "react";
+import { flushSync } from "react-dom";
+import { openPage, type Page } from "./page.fixture.ts";
+import { readLink } from "./deepLink.ts";
 import { FILE_PREVIEW_KEY, sheetStep as sheetTraversal } from "./historyKeys.ts";
-import type { SelectionMark } from "./selectionMark.ts";
 import * as settingsHistory from "./settingsHistory.ts";
 import * as sheetHistory from "./sheetHistory.ts";
-import { popUnread, useAddressBar } from "./useAddressBar.ts";
-import { INBOX_FROM_KEY } from "./useInbox.ts";
+import { addressBarRefs, useAddressBarOf, type Preview, type ShownPlace, type Snapshot } from "./useAddressBar.fixture.ts";
+import { popUnread } from "./useAddressBar.ts";
 
 // The two history modules answer the handler from what their own popstate listeners last saw, on the
 // window they loaded with. That is not this file's window (another test file may have loaded them,
@@ -25,10 +23,6 @@ afterAll(() => {
   mock.module("./sheetHistory.ts", () => loaded.sheet);
 });
 
-type Params = Parameters<typeof useAddressBar>[0];
-type Snapshot = NonNullable<Machine["snapshot"]>;
-type Preview = NonNullable<Params["viewing"]>;
-
 const P1 = "?ws=w1-api&pane=p1&view=chat";
 const P2 = "?ws=w2-docs&pane=p2&view=chat";
 const roster = (): Snapshot => ({
@@ -37,104 +31,65 @@ const roster = (): Snapshot => ({
   layouts: [],
 }) as unknown as Snapshot;
 
-let place: { machineId: string; paneId: string | null; newSessionOpen: boolean; newFields: Omit<CreateDraft, "kind"> | null; sidebarCollapsed: boolean; snapshot: Snapshot; viewing: Preview | null; linkLanded: boolean; inbox: { open: boolean; enabled: boolean }; dialogMachineId?: string; rosterOut?: boolean;
-  mode?: boolean };
-let inboxCalls: string[];
+let place: ShownPlace;
 let reopenFiles: boolean;
 let asked: Array<string | null>;
 let writes: string[];
-let entries: Array<{ state: unknown; url: URL }>;
+let entries: Array<{ state: object | null; url: URL }>;
 let index: number;
-let listeners: Array<(event: Event) => void>;
 /** an update still waiting when Back lands: React draws it between two popstate listeners */
 let waiting: (() => void) | null;
-let renderer: ReactTestRenderer | undefined;
-const descriptors = new Map<string, PropertyDescriptor | undefined>();
-const refs = {
-  selection: { current: { machineId: "local", paneId: null, generation: 0 } as SelectionMark },
-  machines: { current: [] as Machine[] },
-  selectTarget: { current: (_machineId: string, _paneId: string | null): void => {} },
-  pendingFile: { current: null as string | null },
-  pendingLink: { current: null as AppLink | null },
-  pendingCreate: { current: null as CreateDraft | null },
-  newSessionPending: { current: false },
-  linkSince: { current: 0 },
-  rosterSeq: { current: 0 },
-};
+let page: Page;
+let redraw: (() => void) | undefined;
+const refs = addressBarRefs();
 
 function Probe() {
-  const { machineId, paneId, newSessionOpen, newFields, sidebarCollapsed, snapshot, viewing, linkLanded, inbox, dialogMachineId, rosterOut, mode } = place;
-  const machine = { id: machineId, name: "workstation", kind: "local", enabled: true, state: "connected", error: null, snapshot } as Machine;
-  const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId) as HerdrPane;
-  refs.machines.current = rosterOut ? [] : [machine];
-  useLayoutEffect(() => { refs.selection.current = { machineId, paneId, generation: 0 }; }, [machineId, paneId]);
-  useAddressBar({
-    inbox: {
-      shown: inbox.open && inbox.enabled, enabled: inbox.enabled,
-      show: () => { inboxCalls.push("show"); place.inbox = { ...place.inbox, open: true }; draw(); },
-      leave: () => { inboxCalls.push("leave"); place.inbox = { ...place.inbox, open: false }; draw(); },
-    },
-    mode: mode === undefined ? undefined : { on: mode, lands: () => new URLSearchParams(window.location.search).get("app") === "inbox" },
-    newSessionOpen, newSessionMachineId: dialogMachineId ?? machineId, newFields, sidebarCollapsed, snapshot, selectedPaneId: paneId, selectedPane: pane,
-    selectedWorkspace: snapshot.workspaces.find((workspace) => workspace.workspace_id === pane?.workspace_id) as HerdrWorkspace,
-    selectedMachineId: machineId, selectedMachine: machine, machines: refs.machines.current, machinesRef: refs.machines,
-    viewing, leaveFile: () => { place.viewing = null; draw(); return reopenFiles; },
-    restoreFile: () => {}, fileFromPop: () => 0, forgetLeftFiles: () => {}, openFile: () => {},
-    locked: false, linkLanded, view: "chat", wideScreen: true, autoSelected: false, newTab: null,
-    settingsOpen: false, settingsPage: null, settingsLinkPage: null, settingsLinkSection: null,
-    pendingFile: refs.pendingFile, pendingLink: refs.pendingLink, pendingCreate: refs.pendingCreate, newSessionPending: refs.newSessionPending, linkSince: refs.linkSince, rosterSeq: refs.rosterSeq,
-    selectTargetRef: refs.selectTarget, selectionRef: refs.selection,
-    setLinkLanded: () => {}, setHeaderNote: () => {},
-    setNewSessionOpen: (open: boolean) => { place.newSessionOpen = open; draw(); },
-  } as unknown as Params);
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
+  redraw = refresh;
+  useAddressBarOf(place, refs, {
+    leaveFile: () => { place.viewing = null; draw(); return reopenFiles; },
+    setNewSessionOpen: (open) => { place.newSessionOpen = open; draw(); },
+  });
   return null;
 }
 
-const draw = (): void => { renderer?.update(createElement(Probe)); };
+const draw = (): void => { redraw?.(); };
 /** Draws at once, effects included, as React does in the microtask after a popstate listener that set state. */
-const drawNow = (): void => { (renderer as unknown as { unstable_flushSync(run: () => void): void }).unstable_flushSync(draw); };
+const drawNow = (): void => { flushSync(draw); };
 
 beforeEach(() => {
-  for (const key of ["window", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  place = { machineId: "local", paneId: "p2", newSessionOpen: false, newFields: null, sidebarCollapsed: false, snapshot: roster(), viewing: null, linkLanded: true, inbox: { open: false, enabled: false } };
-  inboxCalls = [];
+  page = openPage("http://localhost:7317/");
+  redraw = undefined;
+  place = { machineId: "local", paneId: "p2", newSessionOpen: false, newFields: null, sidebarCollapsed: false, snapshot: roster(), viewing: null, linkLanded: true };
   reopenFiles = true;
   sheetStep = false;
   asked = [];
   writes = [];
-  listeners = [];
+  entries = [];
   waiting = null;
   refs.selectTarget.current = (_machineId, paneId) => { asked.push(paneId); if (paneId !== null) { place.paneId = paneId; draw(); } };
   refs.pendingCreate.current = null;
-  refs.newSessionPending.current = false;
-  const write = (method: "pushState" | "replaceState") => (state: unknown, _unused: string, url?: string): void => {
+  const write = (method: "pushState" | "replaceState") => (state: object | null, _unused: string, url?: string): void => {
     const entry = { state, url: url === undefined ? entries[index]!.url : new URL(url, entries[index]!.url) };
     if (method === "pushState") { entries.splice(index + 1); entries.push(entry); index += 1; } else entries[index] = entry;
     writes.push(`${method} ${index} ${entry.url.search}`);
   };
-  const page = {
-    event: undefined as Event | undefined,
-    get location() { return entries[index]!.url; },
-    history: {
-      get state() { return entries[index]!.state; },
-      pushState: write("pushState"), replaceState: write("replaceState"),
-      // a traversal lands at once, and the browser names the event (`window.event`) to each listener in turn
-      go: (steps: number): void => {
-        index += steps;
-        let stopped = false;
-        const event = Object.assign(new Event("popstate"), { state: entries[index]!.state, stopImmediatePropagation: () => { stopped = true; } });
-        for (const listener of [...listeners]) {
-          if (stopped) break;
-          page.event = event;
-          try { listener(event); } finally { page.event = undefined; }
-        }
-      },
-    },
-    addEventListener: (_type: "popstate", listener: (event: Event) => void) => { listeners.push(listener); },
-    removeEventListener: (_type: "popstate", listener: (event: Event) => void) => { listeners = listeners.filter((other) => other !== listener); },
-  };
-  Object.defineProperty(globalThis, "window", { configurable: true, value: page });
+  const { window: browser } = page;
+  const location = browser.location;
+  Object.defineProperty(browser, "location", { configurable: true, get: () => entries[index]?.url ?? location });
+  Object.defineProperties(browser.history, {
+    state: { configurable: true, get: () => entries[index]?.state ?? null },
+    pushState: { configurable: true, writable: true, value: write("pushState") },
+    replaceState: { configurable: true, writable: true, value: write("replaceState") },
+    go: { configurable: true, writable: true, value: (steps: number) => {
+      index += steps;
+      const event = new browser.PopStateEvent("popstate", { state: entries[index]!.state });
+      // The browser exposes the in-flight event while a popstate listener draws.
+      Object.defineProperty(browser, "event", { configurable: true, writable: true, value: event });
+      try { browser.dispatchEvent(event); }
+      finally { Reflect.deleteProperty(browser, "event"); }
+    } },
+  });
   window.addEventListener("popstate", () => {
     if (waiting === null) return;
     waiting();
@@ -143,27 +98,18 @@ beforeEach(() => {
   });
 });
 
-afterEach(async () => {
-  await act(async () => { renderer?.unmount(); });
-  renderer = undefined;
-  for (const [key, descriptor] of descriptors) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  descriptors.clear();
-});
+afterEach(async () => { await page.close(); });
 
 async function mount(addresses: string[], beforeDraw?: () => Promise<void>): Promise<void> {
   entries = addresses.map((search) => ({ state: null, url: new URL(`http://localhost:7317/${search}`) }));
   index = entries.length - 1;
   await beforeDraw?.();
-  await act(async () => { renderer = create(createElement(Probe)); });
+  await page.render(createElement(Probe));
   writes = [];
 }
 const addresses = (): string[] => entries.map((entry) => entry.url.search);
 const back = (): Promise<void> => act(async () => { window.history.go(-1); });
 const forward = (): Promise<void> => act(async () => { window.history.go(1); });
-const FROM_INBOX = { [NAV_KEY]: true, [INBOX_FROM_KEY]: true };
 
 it("says a popstate is unread only while it is being dispatched and the handler has not read it", () => {
   const pop = new Event("popstate");
@@ -187,16 +133,16 @@ it("Back with nothing waiting selects the entry's pane and writes nothing", asyn
 
 it("keeps a parameter it does not own through a move between panes, a lens change and Back", async () => {
   place = { ...place, paneId: "p1" };
-  await mount([`?app=inbox&${P1.slice(1)}`]);
+  await mount([`?foo=bar&${P1.slice(1)}`]);
 
   await act(async () => { place.paneId = "p2"; draw(); });
 
-  expect(writes).toEqual([`pushState 1 ?app=inbox&${P2.slice(1)}`]);
+  expect(writes).toEqual([`pushState 1 ?foo=bar&${P2.slice(1)}`]);
 
   await back();
 
   expect(asked).toEqual(["p1"]);
-  expect(addresses()).toEqual([`?app=inbox&${P1.slice(1)}`, `?app=inbox&${P2.slice(1)}`]);
+  expect(addresses()).toEqual([`?foo=bar&${P1.slice(1)}`, `?foo=bar&${P2.slice(1)}`]);
 });
 
 it("Back selects the entry's pane while a roster is waiting to be drawn", async () => {
@@ -245,42 +191,6 @@ it("writes New workspace's fields onto the dialog's entry once the sheets' way b
   } finally {
     mock.module("./sheetHistory.ts", () => ({ ...loaded.sheet, sheetSteppedOff: () => sheetStep }));
   }
-});
-
-async function dialogOverList(): Promise<string> {
-  place = { ...place, newSessionOpen: true, newFields: { cwd: null, name: "New", agent: null }, inbox: { open: true, enabled: true } };
-  window.addEventListener("popstate", () => { if (refs.newSessionPending.current) window.history.pushState({ "ovis:sheet": "sheet-1" }, ""); });
-  await mount(["", ""]);
-  await act(async () => { draw(); });
-  expect(addresses()[0]).toBe("");
-  expect(addresses()[1]).toContain("new=workspace");
-  return addresses()[1]!;
-}
-
-it("Back while New workspace's create is in flight over the list leaves it open, its entry made again saying its address (the sheet's push simulated)", async () => {
-  const dialog = await dialogOverList();
-  refs.newSessionPending.current = true;
-
-  await back();
-
-  expect(place.newSessionOpen).toBe(true);
-  expect(index).toBe(1);
-  expect(addresses()).toEqual(["", dialog]);
-});
-
-it("Back once New workspace's create has settled closes it onto the list's entry, after a Back it refused while in flight (the sheet's push simulated)", async () => {
-  const dialog = await dialogOverList();
-  refs.newSessionPending.current = true;
-  await back();
-  expect(place.newSessionOpen).toBe(true);
-
-  refs.newSessionPending.current = false;
-  await back();
-
-  expect(place.newSessionOpen).toBe(false);
-  expect(index).toBe(0);
-  expect(addresses()).toEqual(["", dialog]);
-  expect(window.location.search).toBe("");
 });
 
 it("writes the place held back over the entry landed on, once, when that entry leads nowhere else", async () => {
@@ -337,6 +247,98 @@ it("writes at once what a listener after the handler changes: the entry is read 
   expect(writes).toEqual(during);
 });
 
+it("where the browser tells no entry's key, keeps the other pane's entry after a sheet's refused Back, and writes on the entry a sheet then makes", async () => {
+  let over: (() => void) | null = null;
+  mock.module("./sheetHistory.ts", () => ({
+    ...loaded.sheet, sheetSteppedOff: () => sheetStep,
+    onSheetTraversalOver: (listener: () => void) => { over = listener; return () => { over = null; }; },
+  }));
+  try {
+    await mount([P1, P2]);
+    sheetStep = true;
+    await back();
+    sheetStep = false;
+    await act(async () => { place.snapshot = roster(); draw(); });
+    expect(writes).toEqual([]);
+
+    window.history.pushState({ "ovis:sheet": "sheet-1" }, "");
+    await act(async () => { over?.(); });
+
+    expect(addresses()).toEqual([P1, P2]);
+    expect(writes).toEqual([`pushState 1 ${P1}`, `replaceState 1 ${P2}`]);
+  } finally {
+    mock.module("./sheetHistory.ts", () => ({ ...loaded.sheet, sheetSteppedOff: () => sheetStep }));
+  }
+});
+
+it("writes the pane shown on the entry Settings steps back onto after a reload on Settings' own entry, an entry that named another pane and was never the place's", async () => {
+  Object.defineProperty(window, "navigation", { value: { get currentEntry() { return { key: String(index) }; } } });
+  mock.module("./settingsHistory.ts", () => ({ ...loaded.settings, settingsSteppedOff: () => true }));
+  try {
+    place.linkLanded = false;
+    await mount([P1, `${P2}&settings=devices`]);
+    await back();
+    await act(async () => { place.linkLanded = true; draw(); });
+
+    expect(writes).toEqual([`replaceState 0 ${P2}`]);
+  } finally {
+    mock.module("./settingsHistory.ts", () => ({ ...loaded.settings, settingsSteppedOff: () => false }));
+  }
+});
+
+it("writes the pane shown on the entry Settings steps back onto after a reload when that step lands after the first draw, before the address bar listens", async () => {
+  Object.defineProperty(window, "navigation", { value: { get currentEntry() { return { key: String(index) }; } } });
+  mock.module("./settingsHistory.ts", () => ({ ...loaded.settings, settingsSteppedOff: () => true }));
+  function StepOutOnFirstDraw() {
+    useLayoutEffect(() => { window.history.go(-1); }, []);
+    return null;
+  }
+  try {
+    place.linkLanded = false;
+    entries = [P1, `${P2}&settings=devices`].map((search) => ({ state: null, url: new URL(`http://localhost:7317/${search}`) }));
+    index = 1;
+    await page.render(createElement(Fragment, null, createElement(Probe), createElement(StepOutOnFirstDraw)));
+    writes = [];
+    expect(index).toBe(0);
+    await act(async () => { place.linkLanded = true; draw(); });
+
+    expect(writes).toEqual([`replaceState 0 ${P2}`]);
+  } finally {
+    mock.module("./settingsHistory.ts", () => ({ ...loaded.settings, settingsSteppedOff: () => false }));
+  }
+});
+
+it("where the browser tells no entry's key, writes pane p2's file on the file's new entry after a sheet that refused a jump back onto p1's entry closed (#4400)", async () => {
+  place.paneId = "p1";
+  const traversal = { ...sheetTraversal };
+  const history = window.history;
+  history.back = () => history.go(-1);
+  try {
+    let sheets = loaded.sheet;
+    await mount([P1], async () => {
+      const modulePath = "./sheetHistory.ts?address-bar-keyless-file";
+      sheets = await import(modulePath);
+      mock.module("./sheetHistory.ts", () => sheets);
+    });
+    await act(async () => { place.paneId = "p2"; draw(); });
+    const sheet = sheets.enterSheet(() => false, null);
+    await act(async () => { history.go(-2); });
+    expect(addresses()).toEqual([P1, P1]);
+    jest.useFakeTimers();
+    try { await act(async () => { sheets.leaveSheet(sheet); jest.advanceTimersByTime(0); }); }
+    finally { jest.useRealTimers(); }
+    expect(index).toBe(0);
+
+    const preview = { path: "README.md", paneId: "p2", machineId: "local" };
+    await act(async () => { history.pushState({ [FILE_PREVIEW_KEY]: preview }, ""); place.viewing = preview; draw(); });
+
+    expect(addresses()).toEqual([P1, `${P2}&file=README.md`]);
+  } finally {
+    mock.module("./sheetHistory.ts", () => ({ ...loaded.sheet, sheetSteppedOff: () => sheetStep }));
+    Object.assign(sheetTraversal, traversal);
+  }
+});
+
 it("keeps the other pane's entry intact when a sheet's refused Back does not return", async () => {
   Object.defineProperty(window, "navigation", { value: { get currentEntry() { return { key: String(index) }; } } });
   await mount([P1, P2]);
@@ -370,12 +372,53 @@ it("writes the file URL on a new entry after a sheet's refused Back does not ret
   expect(addresses()).toEqual([P1, `${P2}&file=README.md`]);
 });
 
+for (const [when, earlier] of [["made in this run", false], ["made before this run", true]] as const) it(`writes the new file entry after a refused Back onto an entry ${when}, without the Navigation API`, async () => {
+  const traversal = { ...sheetTraversal };
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  place.paneId = earlier ? "p2" : "p1";
+  try {
+    await mount(earlier ? [P1, P2] : [P1], async () => {
+      Object.defineProperty(window, "navigation", { configurable: true, value: undefined });
+      Object.defineProperty(globalThis, "navigator", {
+        ...originalNavigator,
+        value: { userAgent: "Chrome/145.0.0.0", userActivation: { isActive: false } },
+      });
+      // a fresh copy each time, so it counts on this window's history
+      const modulePath = `./sheetHistory.ts?address-bar-counted-file=${crypto.randomUUID()}`;
+      const sheets: typeof sheetHistory = await import(modulePath);
+      mock.module("./sheetHistory.ts", () => ({ ...sheets, sheetSteppedOff: () => sheetStep }));
+    });
+    if (!earlier) await act(async () => { place.paneId = "p2"; draw(); });
+
+    sheetStep = true;
+    await back();
+    sheetStep = false;
+    expect(window.location.search).toBe(P1);
+    expect(asked).toEqual([]);
+    await act(async () => { place.snapshot = roster(); draw(); });
+    expect(addresses()).toEqual([P1, P2]);
+
+    const preview = { path: "README.md", paneId: "p2", machineId: "local" };
+    await act(async () => {
+      window.history.pushState({ [FILE_PREVIEW_KEY]: preview }, "");
+      place.viewing = preview;
+      draw();
+    });
+
+    expect(addresses()).toEqual([P1, `${P2}&file=README.md`]);
+    expect(entries[1]!.state).toHaveProperty(FILE_PREVIEW_KEY, preview);
+  } finally {
+    mock.module("./sheetHistory.ts", () => ({ ...loaded.sheet, sheetSteppedOff: () => sheetStep }));
+    Object.assign(sheetTraversal, traversal);
+    Object.defineProperty(globalThis, "navigator", originalNavigator);
+  }
+});
+
 it("holds nothing once the dispatch is over, though the handler never heard the pop", async () => {
-  await mount([P1, P2]);
+  await mount([P1, P2], async () => {
+    window.addEventListener("popstate", (event) => { event.stopImmediatePropagation(); });
+  });
   waiting = () => { place.snapshot = roster(); };
-  window.addEventListener("popstate", (event) => { event.stopImmediatePropagation(); });
-  // the listeners run in the order they were added: that one goes before the hook's
-  listeners.splice(1, 0, listeners.pop()!);
 
   await back();
 
@@ -387,145 +430,14 @@ it("holds nothing once the dispatch is over, though the handler never heard the 
   expect(writes).toEqual([`replaceState 0 ${P2}&sidebar=hidden`]);
 });
 
-it("writes the list's place with no pane, and leaving it for the pane under it pushes one entry marked as from the list", async () => {
-  place = { ...place, inbox: { open: true, enabled: true } };
-  await mount([P2]);
-
-  expect(addresses()).toEqual([""]);
-
-  await act(async () => { place.inbox = { ...place.inbox, open: false }; draw(); });
-
-  expect(writes).toEqual([`pushState 1 ${P2}`]);
-  expect(entries[1]!.state).toEqual(FROM_INBOX);
-});
-
-it("pushes the pane opened from the list though nothing was written while the list showed", async () => {
-  place = { ...place, linkLanded: false, inbox: { open: true, enabled: true } };
-  await mount([""]);
-
-  await act(async () => { place.linkLanded = true; place.paneId = "p1"; place.inbox = { ...place.inbox, open: false }; draw(); });
-
-  expect(writes).toEqual([`pushState 1 ${P1}`]);
-  expect(entries[1]!.state).toEqual(FROM_INBOX);
-});
-
-it("Back onto the list's entry shows the list and Forward its pane again, writing nothing", async () => {
-  place = { ...place, paneId: "p1", inbox: { open: false, enabled: true } };
-  await mount(["", P1]);
-  entries[1]!.state = FROM_INBOX;
-
-  await back();
-
-  expect(inboxCalls).toEqual(["show"]);
-  expect(asked).toEqual([]);
-  expect(writes).toEqual([]);
-
-  await forward();
-
-  expect(inboxCalls).toEqual(["show", "leave"]);
-  expect(asked).toEqual([]);
-  expect(writes).toEqual([]);
-  expect(addresses()).toEqual(["", P1]);
-});
-
-it("Forward from the list onto another pane selects it and pushes nothing", async () => {
-  place = { ...place, paneId: "p1", inbox: { open: false, enabled: true } };
-  await mount(["", P1]);
-  entries[1]!.state = FROM_INBOX;
-  await back();
-  await act(async () => { place.paneId = "p2"; draw(); });
-  expect(writes).toEqual([]);
-
-  await forward();
-
-  expect(asked).toEqual(["p1"]);
-  expect(inboxCalls).toEqual(["show", "leave"]);
-  expect(addresses()).toEqual(["", P1]);
-  expect(entries).toHaveLength(2);
-});
-
-it("in the inbox mode another thread takes the thread's entry and keeps its mark, so Back still shows the list", async () => {
-  const LIST = "?app=inbox";
-  const thread = (pane: string): string => `${LIST}&${pane.slice(1)}`;
-  place = { ...place, paneId: "p1", mode: true, inbox: { open: false, enabled: true } };
-  await mount([LIST, thread(P1)]);
-  entries[1]!.state = FROM_INBOX;
-
-  await act(async () => { place.paneId = "p2"; draw(); });
-
-  expect(writes).toEqual([`replaceState 1 ${thread(P2)}`]);
-  expect(entries[1]!.state).toEqual(FROM_INBOX);
-  expect(addresses()).toEqual([LIST, thread(P2)]);
-
-  await back();
-
-  expect(inboxCalls).toEqual(["show"]);
-});
-
-it("outside the inbox mode a move between two panes opened from the list is still an entry", async () => {
-  place = { ...place, paneId: "p1", mode: false, inbox: { open: false, enabled: true } };
-  await mount(["", P1]);
-  entries[1]!.state = FROM_INBOX;
-
-  await act(async () => { place.paneId = "p2"; draw(); });
-
-  expect(writes).toEqual([`pushState 2 ${P2}`]);
-});
-
-it("Back from the app onto the inbox mode's list shows the list, though no list was enabled as last drawn", async () => {
-  place = { ...place, paneId: "p2", mode: false, inbox: { open: false, enabled: false } };
-  await mount(["?app=inbox", P2]);
-
-  await back();
-
-  expect(inboxCalls).toEqual(["show"]);
-  expect(asked).toEqual([]);
-  expect(writes).toEqual([]);
-});
-
-it("Back from an inbox mode thread onto the app's own start shows no list, though one was enabled as last drawn", async () => {
-  place = { ...place, paneId: "p1", mode: true, inbox: { open: false, enabled: true } };
-  await mount(["", `?app=inbox&${P1.slice(1)}`]);
-
-  await back();
-
-  expect(inboxCalls).toEqual([]);
-});
-
-it("opens the list in place by a replace, and a window widened past a phone's leaves it by a replace", async () => {
-  place = { ...place, paneId: "p1", inbox: { open: false, enabled: true } };
-  await mount([P1]);
-
-  await act(async () => { place.inbox = { ...place.inbox, open: true }; draw(); });
-  await act(async () => { place.inbox = { ...place.inbox, enabled: false }; draw(); });
-  await act(async () => { place.inbox = { ...place.inbox, enabled: true }; draw(); });
-
-  expect(writes).toEqual(["replaceState 0 ", `replaceState 0 ${P1}`, "replaceState 0 "]);
-  expect(entries).toHaveLength(1);
-});
-
-it("with no list on this screen, Back onto a place with no pane shows nothing", async () => {
+it("Back onto a place with no pane shows nothing", async () => {
   place = { ...place, paneId: "p1" };
   await mount(["", P1]);
 
   await back();
 
-  expect(inboxCalls).toEqual([]);
   expect(asked).toEqual([]);
   expect(writes).toEqual([]);
-});
-
-it("leaves the list alone on a Settings entry and on a sheet's step off its entry", async () => {
-  place = { ...place, paneId: "p1", inbox: { open: false, enabled: true } };
-  await mount(["", P1]);
-  entries[0]!.state = { "ovis:settings": { page: null, keyBar: false, depth: 1 } };
-
-  await back();
-  sheetStep = true;
-  await forward();
-
-  expect(inboxCalls).toEqual([]);
-  expect(asked).toEqual([]);
 });
 
 it("keeps the newly listed pane's address when a closed sheet's Back is still landing", async () => {
@@ -565,36 +477,7 @@ it("keeps the newly listed pane's address when a closed sheet's Back is still la
   }
 });
 
-it("pushes a row opened from the list over the list's entry while a file is still up, not in its place", async () => {
-  place = { ...place, viewing: { path: "README.md", paneId: "p2", machineId: "local" }, inbox: { open: true, enabled: true } };
-  await mount([""]);
-  reopenFiles = false;
-
-  await act(async () => { place.paneId = "p1"; place.inbox = { ...place.inbox, open: false }; draw(); });
-
-  expect(writes).toEqual([`pushState 1 ${P1}`]);
-  expect(addresses()).toEqual(["", P1]);
-  expect(entries[1]!.state).toEqual(FROM_INBOX);
-});
-
-it("takes the New workspace dialog off its entry once it closes, before the pane it made is listed", async () => {
-  place = { ...place, newSessionOpen: true, newFields: { cwd: null, name: "New", agent: null }, inbox: { open: true, enabled: true } };
-  await mount([""]);
-  await act(async () => { draw(); });
-  expect(addresses()[0]).toContain("new=workspace");
-
-  await act(async () => { place.newSessionOpen = false; place.newFields = null; place.paneId = "p3"; place.inbox = { ...place.inbox, open: false }; draw(); });
-
-  expect(addresses()).toEqual([""]);
-
-  const listed = roster();
-  listed.panes.push({ pane_id: "p3", workspace_id: "w1", focused: false } as unknown as HerdrPane);
-  await act(async () => { place.snapshot = listed; draw(); });
-
-  expect(addresses()).toEqual(["", "?ws=w1-api&pane=p3&view=chat"]);
-});
-
-it("with the list off, leaves the New workspace dialog's entry as it was once it closes before the pane it made is listed", async () => {
+it("leaves the New workspace dialog's entry as it was once it closes before the pane it made is listed", async () => {
   place = { ...place, machineId: "remote", paneId: null, newSessionOpen: true, newFields: { cwd: null, name: "New", agent: null } };
   await mount([""]);
   await act(async () => { draw(); });
@@ -607,96 +490,4 @@ it("with the list off, leaves the New workspace dialog's entry as it was once it
 
   expect(writes).toEqual([]);
   expect(addresses()).toEqual([dialog]);
-});
-
-it("with the list shown, the New workspace dialog opened for another PC writes that PC, and closing it returns the list's address", async () => {
-  place = { ...place, inbox: { open: true, enabled: true } };
-  await mount([""]);
-
-  await act(async () => { place.newSessionOpen = true; place.dialogMachineId = "remote"; place.newFields = { cwd: null, name: "New", agent: null }; draw(); });
-
-  const dialog = readLink(addresses()[0]!);
-  expect(dialog.machine).toBe("remote");
-  expect(dialog.create).toEqual({ kind: "workspace", cwd: null, name: "New", agent: null });
-  expect(dialog.pane).toBeNull();
-  expect(entries).toHaveLength(1);
-
-  await act(async () => { place.newSessionOpen = false; place.newFields = null; draw(); });
-
-  expect(addresses()).toEqual([""]);
-  expect(writes.every((write) => write.startsWith("replaceState 0 "))).toBe(true);
-});
-
-it("Back onto an entry that names only an absolute file keeps the list closed and the file in the address", async () => {
-  const fileOnly = "?file=%2Ftmp%2Fnotes.txt";
-  place = { ...place, paneId: "p1", inbox: { open: false, enabled: true } };
-  await mount([fileOnly, P1]);
-  entries[1]!.state = FROM_INBOX;
-  waiting = () => { place.viewing = { path: "/tmp/notes.txt", paneId: null, machineId: "local" }; };
-
-  await back();
-
-  expect(inboxCalls).toEqual([]);
-  expect(place.inbox.open).toBe(false);
-  expect(readLink(addresses()[0]!).file).toBe("/tmp/notes.txt");
-});
-
-it("Back onto an entry that names only an absolute file before the PCs are in keeps the list closed and the file in the address", async () => {
-  const fileOnly = "?file=%2Ftmp%2Fnotes.txt";
-  place = { ...place, paneId: "p1", rosterOut: true, inbox: { open: false, enabled: true } };
-  await mount([fileOnly, P1]);
-  entries[1]!.state = FROM_INBOX;
-  waiting = () => { place.viewing = { path: "/tmp/notes.txt", paneId: null, machineId: "local" }; };
-
-  await back();
-
-  expect(inboxCalls).toEqual([]);
-  expect(place.inbox.open).toBe(false);
-  expect(addresses()).toEqual([fileOnly, P1]);
-
-  await act(async () => { place.rosterOut = false; draw(); });
-
-  expect(readLink(addresses()[0]!).file).toBe("/tmp/notes.txt");
-});
-
-it("with the list offered and a thread shown, the New workspace dialog opened for another PC writes the selected PC and pane, as with the list off", async () => {
-  place = { ...place, inbox: { open: false, enabled: true } };
-  await mount([P2]);
-
-  await act(async () => { place.newSessionOpen = true; place.dialogMachineId = "remote"; place.newFields = { cwd: null, name: "New", agent: null }; draw(); });
-
-  const dialog = readLink(addresses()[0]!);
-  expect(dialog.machine).toBe("local");
-  expect(dialog.pane).toBe("p2");
-  expect(dialog.create).toEqual({ kind: "workspace", cwd: null, name: "New", agent: null });
-  expect(entries).toHaveLength(1);
-});
-
-it("Back from the shown list onto an entry that names only an absolute file leaves the list over that entry, adding none", async () => {
-  const fileOnly = "?file=%2Ftmp%2Fnotes.txt";
-  place = { ...place, paneId: "p1", inbox: { open: true, enabled: true } };
-  await mount([fileOnly, ""]);
-  waiting = () => { place.viewing = { path: "/tmp/notes.txt", paneId: null, machineId: "local" }; };
-
-  await back();
-
-  expect(inboxCalls).toEqual(["leave"]);
-  expect(writes).toEqual([`replaceState 0 ${P1}&file=%2Ftmp%2Fnotes.txt`]);
-  expect(addresses()).toEqual([`${P1}&file=%2Ftmp%2Fnotes.txt`, ""]);
-});
-
-it("Back from the shown list onto an entry that names only an absolute file before the PCs are in leaves the list over that entry, adding none", async () => {
-  const fileOnly = "?file=%2Ftmp%2Fnotes.txt";
-  place = { ...place, paneId: "p1", rosterOut: true, inbox: { open: true, enabled: true } };
-  await mount([fileOnly, ""]);
-  waiting = () => { place.viewing = { path: "/tmp/notes.txt", paneId: null, machineId: "local" }; };
-
-  await back();
-  expect(inboxCalls).toEqual(["leave"]);
-  expect(writes).toEqual([]);
-  expect(addresses()).toEqual([fileOnly, ""]);
-  await act(async () => { place.rosterOut = false; draw(); });
-
-  expect(writes).toEqual([`replaceState 0 ${P1}&file=%2Ftmp%2Fnotes.txt`]);
-  expect(addresses()).toEqual([`${P1}&file=%2Ftmp%2Fnotes.txt`, ""]);
 });

@@ -45,7 +45,7 @@ PC: server/push.ts ──encrypted push──▶ relay (Cloudflare Worker) ─�
 ### Notifications
 
 The relay looks to `server/push.ts` like one more browser push service, so the PC keeps its
-whole alert policy (the wait before an alert, no alert while a window is in use, per-device
+whole alert policy (the wait before an alert, the grace period for focused windows, per-device
 choices) and changes little:
 
 1. The app registers with APNs and gets a device token.
@@ -196,7 +196,7 @@ What is there:
     (Change PC where one did not open) it opens that PC's Manage (the one last opened, else the only SSH PC), with
     "‹ Back" to home.
   - In a bundled-home build (`OVIS_APP_HOME=bundled`, or `OVIS_APP_ACCOUNT=0`) it is the first screen, Connect a PC with
-    the desktop's Add a connection tabs in its order, picked without a history entry (the phone's Back leaves the app):
+    the desktop's ways to connect in their order, picked without a history entry (the phone's Back leaves the app):
     Ovis relay (the default; the sign-ins the account service names at `/v1/providers`, a press opens the hosted app
     on that sign-in, `#sign-in=<provider>`, and Scan the QR on the PC's screen), Tailscale (the PCs this phone opened
     at a Tailscale address, with Connect, a Tailscale address and Scan a QR code; on Android, while no interface holds
@@ -213,7 +213,9 @@ What is there:
   on Android, so `build-web.ts` puts `shell.css` and the sheep into it. When the phone's own connection failed, as its
   platform says (Android's WebView error `net::ERR_INTERNET_DISCONNECTED`, the iPhone's `NSURLErrorNotConnectedToInternet`,
   passed as the failure's kind `offline`, `Home.failureKind`), it says "Can't connect to the internet" with Try again and
-  Change PC, and nothing about the PC. A raw `net::ERR_…` is never shown: the common ones are said in words, any other
+  Change PC, and nothing about the PC. A refusal (Android's `net::ERR_CONNECTION_REFUSED`, the iPhone's
+  `NSURLErrorCannotConnectToHost`, passed as the kind `refused`) adds that nothing listens there and Ovis has to run on
+  the PC. A raw `net::ERR_…` is never shown: the common ones are said in words, any other
   as "could not be opened". A failure of the hosted app itself (the current PC is its origin, `app` in the page's state)
   is "Can't reach Ovis", never "this PC". Every page sets its `theme-color` to its own
   colour, light or dark (`barsFor` in `shell.js`, copied into `error.html`), which both apps' bars follow; a PC still
@@ -326,7 +328,7 @@ What is there:
   pages set them, through `SystemBars`.
 - In the client, `src/lib/nativeApp.ts` notices the app through `window.Capacitor`, as the app
   injects it; the browser build carries no Capacitor code. Inside the app:
-  - Settings → Phone & devices has a Change PC row, and so does the pairing screen (a PC that
+  - Settings → PCs & devices → More settings has a Change PC row, and so does the pairing screen (a PC that
     asks for pairing would otherwise leave the app no way out).
   - The app counts as installed, so Install app is not offered.
   - Alerts are pushed through the app (see [Push in the app](#push-in-the-app)).
@@ -372,7 +374,7 @@ server on an isolated herdr session:
 - With the server's gate closed, a pairing link (`…/?pair=CODE`, what the PC's QR code holds)
   typed into the connect screen paired the app; the PC listed it as a device. After the app was
   quit and started again, it opened the client without asking again.
-- Settings → Phone & devices shows Change PC only in the app; a desktop browser at the same
+- Settings → PCs & devices → More settings shows Change PC only in the app; a desktop browser at the same
   address does not have it. Change PC, from Settings, the pairing screen or the demo, goes back
   to the connect screen with the PCs kept.
 - Try the demo opens the bundled demo with no server.
@@ -490,10 +492,7 @@ app's own page (the released front page does), bring the SSH setup up over home 
 SSH](#pcs-over-ssh)): Back or Cancel there is home again as it was, and the current PC is untouched. A pairing link tapped outside the app (Android) still waits for the app's own page, which
 checks it and opens its PC.
 
-`HerdrShell.appId` (Android) answers `{ id }`, the application id the build was made as. The client reads it once
-for one thing: only the QA twin (`sh.ovis.app.previewqa`) may turn the waits of moving an account onto its signed list
-down ([account-list.md](account-list.md), "In the app"); every other build, a browser and an app that does not answer
-wait the full time.
+`HerdrShell.appId` (Android) answers `{ id }`, the application id the build was made as. No page reads it now.
 
 `HerdrShell.identify` (both platforms) lets a PC's own page say which PC it is: its relay ID, as its own
 `/api/health` gives it to that page (`web_ui.server_id`, authenticated only; `""` once a health read names none, which
@@ -639,7 +638,7 @@ that origin as every build did before.
 - **Push.** An endpoint is kept by the PC's key (`ovis.push.endpoint.<key>`), so a hosted build's endpoints for relay
   PCs stay under their old keys, unread and not deleted, and a PC signed in to or paired again registers a new one
   under its new key. The PC keeps pushing to the old endpoint for the device it knew, which the phone still shows,
-  until that device is removed on the PC (Settings → Devices and PCs) or the relay retires the endpoint; until then an
+  until that device is removed on the PC (Settings → PCs & devices) or the relay retires the endpoint; until then an
   alert for a pane can arrive by both, the later one replacing the earlier (the same thread). The app cannot stop
   them itself: every alert is encrypted for the phone's one key, whichever pairing it is for, and an alert that
   arrived cannot be held back without an entitlement Apple grants for it. So the notice says it, in one line: old
@@ -675,9 +674,10 @@ one more browser's and is unchanged.
   plugin the app lacks would never settle.
 - Turning alerts on asks for notifications (the phone's own prompt), then subscribes, and the PC
   sends its confirmation push, as in a browser. The app shows an alert that arrives while it is
-  open too. On Android, tapping a pane's alert opens the PC that sent it on that pane's chat, as a
+  open too. Tapping a pane's alert opens the PC that sent it on that pane's chat, as a
   browser's does: the PC names the endpoint it pushed to and its relay ID inside the encrypted alert
-  (`shared/push.ts`), and the app finds the saved PC by them (`PCStore.alertLink`). A tap for the
+  (`shared/push.ts`), and the app finds the saved PC by them (`PCStore.alertLink` on Android,
+  `Alert.link` in `app/ios/OvisHomeCore` on iOS). A tap for the
   PC already open selects the pane in its page without reloading the page (over a reader or a file
   page, or before that page is up, the alert's address opens instead). An alert for another
   saved PC opens that PC, as switching PC does, without asking: unsent text the open page kept in
@@ -686,11 +686,37 @@ one more browser's and is unchanged.
   ID is sent without them, and its tap just opens the app, as does an alert from an older PC or
   from one the phone no longer keeps. A tap for the open PC only brings the app forward when that
   PC's page is from an Ovis older than this hand-over and is served over plain http, where a page
-  has no service worker. On iOS a tap still only opens the app.
+  has no service worker.
+- On iOS the tap is read from the PC's encrypted alert again, with the phone's keys
+  (`OvisPushPlugin.tapped`), never from what the notification shows, so a tap still works where
+  the extension ran out of time. Only an endpoint the app still knows can open a PC. A tap that
+  launched the app opens the alert's PC as the first screen, at its pane. A relay PC's page in
+  the hosted app the person kept as the PC is that relay
+  PC's own: its alert selects the pane there too. While a sheet is over the page (an SSH setup, the
+  scanner) a tap only brings the app forward, leaving the sheet as it was. An alert whose endpoint
+  the app kept under the hosted origin before the shell moved inside the app (`PCStore.settleShell`)
+  is not the current pairing's, and its tap just opens the app.
+- The account's doorbell ([account.md](account.md), "Push (the doorbell)"): signed in to an Ovis account, with
+  notifications already allowed, the shell's pages subscribe the phone for the account service's key
+  (`subscribeAccount({ applicationServerKey })`, which never asks for the permission and answers `permission`
+  without it) and put the endpoint with the sign-in (`src/lib/account/doorbell.ts`); a sign-out removes it at the
+  service, then the app forgets it (`unsubscribeAccount()`). Its endpoint is kept apart from every PC's
+  (`ovis.push.account` on iOS, `account_endpoint` in the push preferences on Android), so no PC's alert names it.
+  The ring is the service's one line with no pane (tag `ovis-account`, `Alert.accountRing` on iOS, the decrypted tag
+  on Android). Its tap marks a ring in memory: a page of the shell on screen is told at once (the window event
+  `ovis-account-ring`); any other screen (a PC at its own address, the app's own page), and a tap that launched the
+  app, gives way to the shell's first screen, the current PC kept to go back to. The shell's page looks at the ring
+  (`takeRing({ keep: true })`), opens nothing by itself while it answers it (the launch's open of the last PC
+  included), and takes it (`takeRing()`) once the answer is decided, so a page that goes first leaves it to the next.
+  It opens the PC where a join waits (account.md). A tap while a sheet is over the page changes nothing and keeps no
+  ring. A page with the bridge that calls these gains nothing: an endpoint pinned
+  to a key it names, for the phone's one key pair, which `subscribe` gives too. An app without `subscribeAccount`
+  is left alone.
 - The plugin is `app/ios/App/App/OvisPushPlugin.swift` on iOS and
   [`app/android/ovis-push`](../app/android/ovis-push/README.md) on Android, with the same calls:
   `checkPermissions()` and `requestPermissions()` (`{ notifications }`, Capacitor's permission
-  states), `subscribe({ applicationServerKey })`, `getSubscription()` and `unsubscribe()`.
+  states), `subscribe({ applicationServerKey })`, `getSubscription()` and `unsubscribe()`, and for the doorbell
+  `subscribeAccount({ applicationServerKey })`, `unsubscribeAccount()` and `takeRing()`.
   `subscribe` gets the device token (APNs, or FCM on Android) and registers it with the relay
   once for each PC, with that PC's key, keeping the endpoint with the token and key it was made
   for: a new token or key makes a new one. When the PC answers that the endpoint is retired (the
@@ -796,7 +822,11 @@ pieces are the Java twins of the iOS ones, in `app/android/app/src/main/java/sh/
   through the relay), to `SaveImagePlugin` (`OvisSave`), which writes them to Downloads through
   MediaStore with no storage permission, as Chrome saves a download. Android 8 and 9 give an app
   that without the storage permission, so there it opens the share sheet with the picture instead.
-  An app built before the plugin makes the viewer say it couldn't save.
+  An app built before the plugin makes the viewer say it couldn't save. Download in the file
+  viewer takes the same way for a file of any type (`saveFile`): the page reads the file through
+  its transport and hands its bytes over, up to the plugin's 20 MB (a larger file is not offered:
+  the viewer says to download it on the PC). An app without `saveFile` makes the viewer ask for
+  an update.
 - A PC's link on the hosted shell tapped outside the app (a message, the camera app reading the
   PC's QR code) opens in the app: the manifest's `autoVerify` intent-filter takes
   `https://app.ovis.sh/s/`, which Android verifies against
@@ -904,6 +934,36 @@ To put the APK on a phone in the tailnet, use `tailscale file cp app-debug.apk <
 open it from the phone's Tailscale app. With USB, `adb install -r app-debug.apk` works too. A
 debug APK asks to allow installs from that source.
 
+To try main without building, take the nightly APK from the `android-nightly` prerelease
+(<https://github.com/devswha/ovis/releases/tag/android-nightly>). The daily **Beta** run
+(`.github/workflows/beta.yml`) builds it from the same green main commit as the desktop beta,
+with `./gradlew assembleNightly`. It has the application ID `sh.ovis.app.nightly` and the name
+Ovis Nightly, so it installs beside the store app, carrying the shell built from that commit and
+no update feed. The number of commits reachable from that commit is its Android version code.
+The separate `android-sign` job signs with the same Nightly-only key each time, never with the
+Play upload key. Install a newer signed Nightly over the old one to keep its data. Uninstall a
+previous debug-signed Nightly once before switching; leave the store app alone. Local
+`assembleNightly` without `OVIS_NIGHTLY_VERSION_CODE` still uses the local debug key.
+The prerelease holds only the newest APK, named
+`Ovis-android-nightly-<YYYYMMDD>-<commit>.apk` after its commit's date (UTC) and commit, with its
+SHA-256 beside it; its tag is not a `v*` tag and the release is never GitHub's latest, so no updater
+sees it. A commit whose APK is there is not built again, a commit whose build failed is tried again
+the next day, and a rerun of an older run leaves a newer commit's APK in place. Sign-in with an Ovis
+account comes back to `ovis://account/callback`, the one address the account service takes, which
+the store app claims too: with both installed, pick Ovis Nightly when Android asks which app opens
+it (Tailscale and SSH PCs need no sign-in).
+
+The Nightly key is a Nightly-only PKCS#12 keystore with alias `nightly`, kept with an offline copy.
+Its secrets `ANDROID_NIGHTLY_KEYSTORE_BASE64` (base64 of the keystore) and
+`ANDROID_NIGHTLY_KEYSTORE_PASSWORD` (the password shared by the store and the key) belong to the
+GitHub environment `nightly-signing`, whose deployment branches are `main` alone, never to the
+repository: `gh secret set <name> --env nightly-signing --repo devswha/ovis < <file>`. `android-sign`
+refuses an APK whose certificate is not the one in its `NIGHTLY_CERT_SHA256`, so a key put into the
+secrets by mistake fails the run; a new key means a new fingerprint there, and every tester
+uninstalls once more. Missing secrets stop Nightly publication without replacing the current APK. A
+Nightly built in GitHub Actions without `OVIS_NIGHTLY_VERSION_CODE` fails, so a rerun of a Beta run
+from before the signing job cannot publish a debug-signed APK: start a new Beta run instead.
+
 What was checked on 2026-10-19, on an Android 16 (API 36) emulator against a server on an
 isolated herdr session. Taps and typing were real touches through `adb shell input`; the pages
 were read through the WebView's DevTools socket (`webview_devtools_remote_<pid>`):
@@ -913,7 +973,7 @@ were read through the WebView's DevTools socket (`webview_devtools_remote_<pid>`
 - With the gate closed, the pairing screen shows Change PC. A pairing link typed into the
   connect screen paired the app. After Home, a force stop and a new start, the client opened
   without asking again.
-- Settings → Phone & devices shows Change PC; tapping it returns to the connect screen with the
+- Settings → PCs & devices → More settings shows Change PC; tapping it returns to the connect screen with the
   PC kept.
 - Try the demo opens the bundled demo; all 14 of its requests stayed on `https://localhost`.
 - A closed port shows `error.html` naming the PC. Try again after the port opened requested
@@ -1026,8 +1086,7 @@ app's own page, `error.html`, home and a relay PC's page in both builds.
 
 The Android and iOS apps can add a PC the person already reaches over SSH: **SSH** under **Add a PC** on
 the connect screen (the iPhone's: [The iPhone's SSH](#the-iphones-ssh) below). The phone talks to the PC's sshd itself (ConnectBot's `sshlib`, BSD-3-Clause), with no Ovis
-relay, no account and no port open but SSH. A user guide is [ssh-from-phone.md](ssh-from-phone.md);
-the iOS plan is [ios-ssh-plan.md](ios-ssh-plan.md). Nothing in `server/` or `shared/` changes: the PC
+relay, no account and no port open but SSH. A user guide is [ssh-from-phone.md](ssh-from-phone.md). Nothing in `server/` or `shared/` changes: the PC
 runs the Ovis it already has.
 
 Only the app's own pages add an SSH PC (`OvisSshPlugin.fromAppPage`); a PC's page, the hosted app's included,
@@ -1232,7 +1291,9 @@ so the apps' `OvisDirect` plugin opens it for the hosted app (`app/ios/App/App/O
   Capacitor's message handler, which lets any frame call; on Android Capacitor's own origin rule and
   main-frame check apply, and the plugin refuses without the WebView's message listener.
 - It opens only `ws://<10/8, 172.16/12, 192.168/16, 169.254/16 or Tailscale's 100.64/10 address>:<port>/v1/ws?v=1`,
-  at most two at once, and closes them when a new page loads. Noise inside the channel proves the PC.
+  at most two at once (iOS counts one until it reports its close). A race or probe it refuses as full
+  (`too_many`) waits on the page and asks again once the plugin reports a close; a background sweep does not wait.
+  It closes them when a new page loads. Noise inside the channel proves the PC.
   Its `features` call answers `{ tailnet: true }`, so the page asks the PC for its Tailscale address
   only in an app that opens it; an app built before that has no `features` and stays on home-network
   addresses. A Tailscale address needs no Local Network permission (Tailscale is a VPN on the phone).

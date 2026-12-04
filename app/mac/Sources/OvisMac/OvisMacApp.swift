@@ -61,7 +61,10 @@ struct OvisCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) { PhoneSetupItem() }
         CommandGroup(replacing: .newItem) { OpenInBrowserItem(model: model) }
-        CommandGroup(before: .toolbar) { ReloadItem(model: model) }
+        // in Show Toolbar's place: the main window's toolbar only sizes its folded bar (TitleBar.swift), and
+        // hiding it would shorten the bar under the page's header
+        CommandGroup(replacing: .toolbar) { ReloadItem(model: model) }
+        CommandGroup(replacing: .appSettings) { SettingsItem(model: model) }
     }
 }
 
@@ -89,6 +92,16 @@ private struct ReloadItem: View {
     var body: some View {
         Button(L("Reload", "새로고침")) { model.reload() }
             .keyboardShortcut("r")
+            .disabled(model.webOrigin == nil)
+    }
+}
+
+private struct SettingsItem: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        Button(L("Settings…", "설정…")) { model.openSettings() }
+            .keyboardShortcut(",")
             .disabled(model.webOrigin == nil)
     }
 }

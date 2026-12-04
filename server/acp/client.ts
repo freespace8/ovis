@@ -14,7 +14,10 @@ import { KeeperRequests } from "./requests.ts";
 import { KeeperAnswers, type AnswerOutcome } from "./answers.ts";
 import { KeeperQuestions } from "./questions.ts";
 
-import { KeeperDisconnected, approval, parseLine, record, text, type AcpApproval, type AcpTurn, type Message, type Row } from "./messages.ts";
+import { KeeperDisconnected, approval, parseLine, record, text, type AcpApproval, type AcpTurn, type AnnouncedToolCall, type Message, type Row } from "./messages.ts";
+
+/** the latest tool calls a permission request may refer to; older ones are forgotten */
+const TOOL_CALLS_KEPT = 256;
 
 export { KeeperDisconnected, KeeperRequestError } from "./messages.ts";
 export type { AcpApproval, AcpOption, AcpTurn } from "./messages.ts";
@@ -37,12 +40,19 @@ export class KeeperClient {
   turnSequence = 0;
   usage: { tokens?: number; cost?: { amount: number; currency: string } } | null = null;
   model: string | null = null;
+  /** The session's `configOptions` as the agent last reported them (its session's opening, an update, a change's answer). */
+  configOptions: readonly unknown[] | null = null;
+  /** The `models.availableModels` the agent opened its session with: the older form, without config options (Gemini). */
+  availableModels: readonly unknown[] | null = null;
   sessionMode: string | null = null;
   allowAll: boolean | null = null;
   /** The keeper logs the opening selection before publishing the session, including on replay. */
   private openedIn: { readonly mode: string | null; readonly allowAll: boolean | null } | null = null;
   get initialPermissions() { return this.openedIn; }
   private opening: unknown;
+  private initializing: unknown;
+  private offeredPromptContent: readonly string[] = [];
+  get promptContent(): readonly string[] { return this.offeredPromptContent; }
   turn: AcpTurn | null = null;
   agentGone = false;
   malformedRows = 0;
@@ -65,6 +75,7 @@ export class KeeperClient {
   private attempt = 0;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private readonly approvals = new Map<string, AcpApproval>();
+  private readonly toolCalls = new Map<string, AnnouncedToolCall>();
   private readonly answers = new KeeperAnswers();
   readonly questions = new KeeperQuestions(() => this.changed(), (id, result, expectedMode) => {
     if (this.client === null || this.status === "unknown") return Promise.resolve("gone");
@@ -76,6 +87,8 @@ export class KeeperClient {
   private readonly requests = new KeeperRequests(message => this.write(message));
   /** the keeper's ids of the `session/prompt` requests the agent has not answered yet */
   private readonly prompts = new Set<string>();
+  /** the keeper's ids of the `session/set_config_option` requests any client sent that the agent has not answered yet */
+  private readonly configChanges = new Set<unknown>();
   private readonly listeners = new Set<() => void>();
   private readonly waiting = new Set<() => void>();
   private readonly connectTo: (path: string) => Socket;
@@ -128,9 +141,9 @@ export class KeeperClient {
     return this.requests.request(method, params, signal);
   }
 
-  async submit(text: string, expectedMode?: string): Promise<void> {
+  async submit(prompt: string | readonly Record<string, unknown>[], expectedMode?: string): Promise<void> {
     if (!this.session || (this.status !== "idle" && this.status !== "done")) throw new KeeperDisconnected();
-    await this.requests.submit(this.session, text, expectedMode);
+    await this.requests.submit(this.session, typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt, expectedMode);
   }
 
   async hold(sessionId: string): Promise<number> {
@@ -205,6 +218,7 @@ export class KeeperClient {
     if (!wasConnected && !keeperRunning(this.root)) {
       this.keeperGone = true;
       this.approvals.clear();
+      this.toolCalls.clear();
       this.questions.clear();
       this.answers.close();
       this.changed();
@@ -252,6 +266,7 @@ export class KeeperClient {
     this.history.observe(entry, Buffer.byteLength(line) + 1);
     if (previousSession !== this.history.session) {
       this.approvals.clear();
+      this.toolCalls.clear();
       this.questions.clear();
       this.answers.close();
       this.prompts.clear();
@@ -274,10 +289,12 @@ export class KeeperClient {
         if (row.client === this.client && this.client !== null && method === null) this.requests.answered(message);
         return false;
       case "to-agent":
+        if (method === "initialize") this.initializing = message.id;
         if (method === "initialize" || method === "session/new" || method === "session/load") {
           this.opening = message.id;
           this.sessionError = null;
         }
+        if (method === "session/set_config_option" && message.id !== undefined) this.configChanges.add(message.id);
         if (method === "session/prompt" && typeof message.id === "string") {
           this.turnSequence = row.seq;
           this.usage = null;
@@ -296,16 +313,43 @@ export class KeeperClient {
   }
 
 
+  private announce(id: string, update: Record<string, unknown>): void {
+    const known = this.toolCalls.get(id);
+    this.toolCalls.delete(id);
+    this.toolCalls.set(id, { kind: update["kind"] ?? known?.kind ?? null, rawInput: update["rawInput"] ?? known?.rawInput ?? null, content: update["content"] ?? known?.content ?? null });
+    if (this.toolCalls.size > TOOL_CALLS_KEPT) this.toolCalls.delete(this.toolCalls.keys().next().value!);
+  }
+
   private fromAgent(row: Row, message: Message, method: string | null, params: Record<string, unknown>): boolean {
+    if (method === null && typeof message.id === "string" && message.id === this.initializing) {
+      this.initializing = undefined;
+      const caps = record(record(message.result?.agentCapabilities)?.promptCapabilities);
+      this.offeredPromptContent = [
+        ...(caps?.image === true ? ["image"] : []),
+        ...(caps?.audio === true ? ["audio"] : []),
+        ...(caps?.embeddedContext === true ? ["resource"] : []),
+      ];
+    }
     if (method === null && typeof message.id === "string" && message.id === this.opening) {
       this.opening = undefined;
       if (message.error) this.sessionError = { code: typeof message.error.code === "number" ? message.error.code : 0, message: text(message.error.message) ?? "error" };
       this.model = text(record(message.result?.models)?.currentModelId) ?? this.model;
       this.sessionMode = text(record(message.result?.modes)?.currentModeId) ?? this.sessionMode;
+      const { configOptions, models } = message.result ?? {};
+      this.configOptions = Array.isArray(configOptions) ? configOptions : null;
+      const available = record(models)?.availableModels;
+      this.availableModels = Array.isArray(available) ? available : null;
+      return true;
+    }
+    if (method === null && this.configChanges.delete(message.id)) {
+      const configOptions = message.result?.configOptions;
+      if (!Array.isArray(configOptions)) return false;
+      this.configOptions = configOptions;
       return true;
     }
     if (method === "session/request_permission" && typeof message.id === "string") {
-      this.approvals.set(message.id, approval(row, message.id, params));
+      const id = text(record(params["toolCall"])?.["toolCallId"]);
+      this.approvals.set(message.id, approval(row, message.id, params, id === null ? undefined : this.toolCalls.get(id)));
       return true;
     }
     if (method === "elicitation/create" && typeof message.id === "string" && this.options.questionHarness) {
@@ -314,11 +358,16 @@ export class KeeperClient {
     }
     if (method === "session/update") {
       const update = record(params["update"]);
+      if ((update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") this.announce(update.toolCallId, update);
       if (update?.sessionUpdate === "usage_update" && this.turn?.running) {
         const tokens = update.used;
         const cost = record(update.cost);
         this.usage = { ...(typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens >= 0 ? { tokens } : {}),
           ...(typeof cost?.amount === "number" && Number.isFinite(cost.amount) && cost.amount >= 0 && typeof cost.currency === "string" && /^[A-Z]{3}$/.test(cost.currency) ? { cost: { amount: cost.amount, currency: cost.currency } } : {}) };
+        return true;
+      }
+      if (update?.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+        this.configOptions = update.configOptions;
         return true;
       }
       if (update?.sessionUpdate === "current_mode_update" && typeof update.currentModeId === "string") {
@@ -372,7 +421,7 @@ export class KeeperClient {
       case "_keeper/resolved": {
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "answered");
         this.answers.acknowledge(id, text(params["by"]), text(params["optionId"]));
         return true;
       }
@@ -383,7 +432,7 @@ export class KeeperClient {
       case "_keeper/auto_answered":
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "cancelled");
         this.answers.settle(id, "gone");
         return true;
       default:

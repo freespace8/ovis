@@ -5,14 +5,11 @@
  * a dialog, and the settings rows that only the desktop app offers. UI_EVIDENCE_DIR keeps captures.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import panes from "../site/demo/fixtures/panes.json";
-import { buildDemoApp } from "./demo-build.ts";
-import { chromePath } from "./chrome-path.ts";
-import { serveDemo } from "./demo-server.ts";
+import { appContext } from "./app-context.ts";
+import { withDemoBrowser } from "./demo-browser.ts";
 
 const EVIDENCE = process.env.UI_EVIDENCE_DIR;
 
@@ -56,6 +53,7 @@ function standInBridge(): void {
     show: (id: number, bounds: { x: number; y: number; width: number; height: number }) => {
       state.calls.push(["show", id, bounds]);
       const view = drawn();
+      view.dataset["tabId"] = String(id);
       Object.assign(view.style, { display: "block", left: `${bounds.x}px`, top: `${bounds.y}px`, width: `${bounds.width}px`, height: `${bounds.height}px` });
       view.textContent = state.tabs.find((entry) => entry.id === id)?.title ?? "";
     },
@@ -63,6 +61,16 @@ function standInBridge(): void {
       state.calls.push(["hide"]);
       const view = document.getElementById("stand-in-view");
       if (view) view.style.display = "none";
+    },
+    // steps the tab aside with its picture as it was (a 1 px PNG stands in)
+    freeze: async (id: number) => {
+      state.calls.push(["hide"]);
+      const view = document.getElementById("stand-in-view");
+      if (!view) return null;
+      const matches = view.style.display !== "none" && view.dataset["tabId"] === String(id);
+      view.style.display = "none";
+      if (!matches) return null;
+      return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     },
     close: (id: number) => { state.calls.push(["close", id]); state.tabs = state.tabs.filter((entry) => entry.id !== id); emit(); },
     navigate: async (id: number, url: string) => { state.calls.push(["navigate", id, url]); return true; },
@@ -80,7 +88,7 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __brow
 
 async function open(browser: Browser, origin: string, width: number, theme: "light" | "dark", on: boolean, bridge = true): Promise<Page> {
   const phone = width === 390;
-  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 820 }, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), locale: "ko-KR", colorScheme: theme });
+  const context = await appContext(browser, { viewport: { width, height: phone ? 844 : 820 }, ...(phone ? { deviceScaleFactor: 3, isMobile: true, hasTouch: true } : {}), locale: "ko-KR", colorScheme: theme });
   await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify({ language: "ko", theme, builtInBrowser: on }));
   if (bridge) await context.addInitScript(standInBridge);
   const page = await context.newPage();
@@ -114,7 +122,7 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   assert.equal(await address.getAttribute("readonly"), "", `${tag}: an agent's tab is only watched until taken`);
   const body = await page.locator(".browser-panel-body").boundingBox();
   const shown = (await calls(page)).filter(([name]) => name === "show").at(-1);
-  assert.ok(body && shown, `${tag}: the panel asks the app to draw the tab`);
+  if (!body || !shown) throw new Error(`${tag}: the panel did not ask the app to draw the tab`);
   const bounds = shown[2] as { x: number; y: number; width: number; height: number };
   assert.equal(shown[1], 1);
   for (const key of ["x", "y", "width", "height"] as const) assert.ok(Math.abs(bounds[key] - body[key]) < 1, `${tag}: the tab is drawn over the panel's body (${key})`);
@@ -122,6 +130,50 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   await address.press("Enter");
   assert.deepEqual((await calls(page)).filter(([name]) => name === "navigate" || name === "open"), [], `${tag}: Enter in a watched tab's address asks nothing`);
   assert.equal(await page.locator(".browser-panel [aria-invalid=true]").count(), 0, `${tag}: and says nothing is refused`);
+
+  // a menu or the toast over the tab's place: the tab steps aside while it is there, and comes back after; one elsewhere leaves it
+  const float = (left: number) => page.evaluate((x) => {
+    const node = document.createElement("div");
+    node.className = "menu";
+    node.id = "floating-probe";
+    Object.assign(node.style, { position: "fixed", left: `${x}px`, top: "300px", width: "160px", height: "120px", background: "white" });
+    document.body.append(node);
+  }, left);
+  const unfloat = () => page.evaluate(() => document.getElementById("floating-probe")?.remove());
+  await calls(page);
+  await float(80);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.deepEqual((await calls(page)).filter(([name]) => name === "hide"), [], `${tag}: a menu beside the tab leaves it drawn`);
+  await unfloat();
+  await float(body.x + 40);
+  await page.waitForFunction(() => (window as unknown as { __browser: { calls: Call[] } }).__browser.calls.some(([name]) => name === "hide"));
+  await page.locator(".browser-panel-still").waitFor();
+  assert.ok(await page.locator(".browser-panel-still").isVisible(), `${tag}: the tab's place shows it as it was, not a blank`);
+  await calls(page);
+  await unfloat();
+  await page.waitForFunction(() => (window as unknown as { __browser: { calls: Call[] } }).__browser.calls.some(([name]) => name === "show"));
+  assert.equal((await calls(page)).filter(([name]) => name === "show").at(-1)?.[1], 1, `${tag}: the tab comes back once the menu is gone`);
+  assert.equal(await page.locator(".browser-panel-still").count(), 0, `${tag}: and its picture goes with the menu`);
+
+  // Use the shipped toast geometry: a zero-height wrapper, with a card positioned out of its flow.
+  await page.evaluate(({ x, y }) => {
+    const toast = document.createElement("div");
+    toast.className = "droplet";
+    toast.id = "floating-probe";
+    toast.style.setProperty("--droplet-top", `${y + 20}px`);
+    const card = document.createElement("button");
+    card.className = "droplet-card";
+    card.textContent = "Completed";
+    card.style.left = `${x + 20}px`;
+    card.style.marginInline = "0";
+    toast.append(card);
+    document.body.append(toast);
+  }, body);
+  assert.equal((await page.locator("#floating-probe").boundingBox())?.height, 0);
+  await page.locator(".browser-panel-still").waitFor({ timeout: 5000 });
+  assert.equal((await calls(page)).some(([name]) => name === "hide"), true, `${tag}: the native view steps aside for the toast card`);
+  await unfloat();
+  await page.locator(".browser-panel-still").waitFor({ state: "detached" });
 
   await holder.getByRole("button", { name: "제어 가져오기", exact: true }).click();
   await holder.getByText("내가 제어 중 · 에이전트는 멈춤", { exact: true }).waitFor();
@@ -137,9 +189,19 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   await side.waitFor();
   assert.equal((await calls(page)).filter(([name]) => name === "close").length, 0, `${tag}: going back to the panel closes no tab`);
   assert.equal(await group.locator(".browser-tab").count(), 2, `${tag}: the tab stays in the sidebar`);
-  await side.getByRole("button", { name: "Notion 로그인 열기", exact: true }).click();
+  await side.getByRole("button", { name: "크게 · 제어 가져오기: Notion 로그인", exact: true }).click();
   await holder.getByText("에이전트가 쓰는 중", { exact: true }).waitFor();
   assert.equal(await side.count(), 0, `${tag}: the open tab takes the panel's place`);
+
+  // control taken, then the view left: the agent gets its tab back, not left waiting on a tab nobody looks at
+  await holder.getByRole("button", { name: "제어 가져오기", exact: true }).click();
+  await holder.getByText("내가 제어 중 · 에이전트는 멈춤", { exact: true }).waitFor();
+  await calls(page);
+  await page.locator(".browser-panel").getByRole("button", { name: "닫기", exact: true }).click();
+  await side.waitFor();
+  assert.deepEqual((await calls(page)).filter(([name]) => name === "hold"), [["hold", 1, false]], `${tag}: leaving a held tab gives it back`);
+  await side.getByRole("button", { name: "크게 · 제어 가져오기: Notion 로그인", exact: true }).click();
+  await holder.getByText("에이전트가 쓰는 중", { exact: true }).waitFor();
 
   await group.getByRole("button", { name: "새 탭", exact: true }).click();
   const typed = page.getByRole("textbox", { name: "주소", exact: true });
@@ -176,7 +238,8 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   const settings = page.getByRole("dialog").first();
   await settings.waitFor();
   await page.waitForFunction(() => (window as unknown as { __browser: { calls: Call[] } }).__browser.calls.some(([name]) => name === "hide"));
-  await settings.getByText("채팅", { exact: true }).first().click();
+  // the built-in browser's rows left Chat for Settings → Browser
+  await settings.getByRole("tab", { name: "브라우저", exact: true }).click();
   await page.getByRole("switch", { name: "내장 브라우저", exact: true }).scrollIntoViewIfNeeded();
   assert.equal(await page.getByRole("switch", { name: "내장 브라우저", exact: true }).isChecked(), true, `${tag}: the setting row is offered in the desktop app`);
   await page.getByRole("textbox", { name: "차단한 사이트", exact: true }).waitFor();
@@ -186,7 +249,7 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await page.getByRole("dialog").first().getByText("채팅", { exact: true }).first().click();
+  await page.getByRole("dialog").first().getByRole("tab", { name: "브라우저", exact: true }).click();
   assert.equal(await page.getByRole("textbox", { name: "차단한 사이트", exact: true }).inputValue(), "tracker.example", `${tag}: a blocked site typed before Escape is kept`);
   // reset to the default empties it once, and Settings stays up
   await page.getByRole("button", { name: "기본값으로 되돌리기: 차단한 사이트", exact: true }).click();
@@ -232,30 +295,10 @@ async function phone(browser: Browser, origin: string): Promise<void> {
   await page.context().close();
 }
 
-async function main(): Promise<void> {
-  const app = mkdtempSync(join(tmpdir(), "ovis-built-in-browser-demo-"));
-  try {
-    await buildDemoApp(app);
-    const index = join(app, "index.html");
-    writeFileSync(index, readFileSync(index, "utf8").replace(/<script type="module"/, () => `<script src="./demo-transport.js"></script>\n    <script type="module"`));
-    const server = serveDemo(app, { prefix: "/" });
-    try {
-      if (EVIDENCE) mkdirSync(EVIDENCE, { recursive: true });
-      const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
-      try {
-        const origin = `http://127.0.0.1:${server.port}/`;
-        for (const theme of ["light", "dark"] as const) await wide(browser, origin, theme);
-        await crowded(browser, origin);
-        await middle(browser, origin);
-        await phone(browser, origin);
-      } finally { await browser.close(); }
-    } finally {
-      await server.stop(true);
-    }
-  } finally {
-    rmSync(app, { recursive: true, force: true });
-  }
-}
-
-await main();
+await withDemoBrowser({ tempPrefix: "ovis-built-in-browser-demo-", prefix: "/" }, async ({ browser, baseUrl: origin }) => {
+  for (const theme of ["light", "dark"] as const) await wide(browser, origin, theme);
+  await crowded(browser, origin);
+  await middle(browser, origin);
+  await phone(browser, origin);
+});
 console.log("built-in browser demo regression passed");

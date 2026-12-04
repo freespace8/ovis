@@ -37,7 +37,6 @@ export const GUIDE_JA: Record<string, string> = {
   "Needs your input": "入力が必要です",
   "Pick how to connect": "つなぎ方を選ぶ",
   "QR code that opens {store}": "{store} を開く QR コード",
-  "Same Wi-Fi": "同じ Wi-Fi",
   "This computer": "このコンピューター",
   "now": "今",
   "Other ways": "ほかの方法",
@@ -99,4 +98,5 @@ export const GUIDE_JA: Record<string, string> = {
   "Set up later": "あとで設定",
   "Keep SSH or a screen working on this PC: reached only through the relay, one stolen older device could lock you out of it.": "この PC で SSH か画面を使える状態にしておいてください。リレー経由でしか届かないと、古いデバイスが 1 台盗まれただけで入れなくなることがあります。",
   "Run this once on this PC.": "この PC で一度実行します。",
+  "{agent} is ready": "{agent} の準備ができました",
 };

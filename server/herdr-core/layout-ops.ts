@@ -1,10 +1,11 @@
-import type { PaneInfo, SessionSnapshot } from "../../shared/herdr-api.generated.ts";
-import { type HcConnection, HcError } from "./connection.ts";
+import type { LogoutWarning, PaneInfo, SessionSnapshot } from "../../shared/protocol.ts";
+import { type HcConnection, HcError, type HelloInfo } from "./connection.ts";
 import type { Terminal } from "./hc-api.generated.ts";
 import { AdapterError } from "./errors.ts";
 import { foreignLayout, leaves, neighbour, OVIS_LAYOUT_DOC, type OvisLayout, type PaneDirection, resizeLeaf, setRatio, type SplitDirection, splitLeaf, swapLeaves, type TabLayout } from "./layout-doc.ts";
-import { buildSnapshot, type CoreHost, type FirstTurn, type HcTerminal, keptLayout, LAYOUT_DOC, OTHER_WORKSPACE_ID, PANE_NAME_LABEL, SEEN_LABEL, type SessionOf, SPACE_LABEL, TAB_LABEL, TAB_NAME_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
+import { buildSnapshot, type CoreHost, type FirstTurn, type HcTerminal, keptLayout, LAYOUT_DOC, OTHER_WORKSPACE_ID, PANE_NAME_LABEL, SEEN_LABEL, type SessionOf, SPACE_LABEL, statusTimeSupported, TAB_LABEL, TAB_NAME_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
 import { labeledWorktree, WORKTREE_LABEL } from "./worktrees.ts";
+import { logoutWarning } from "../../shared/logout-warning.ts";
 
 /**
  * Whether Ovis keeps this core's workspace and tab names and places in labels: only where no Herdr app
@@ -99,15 +100,17 @@ export const splitEdit = (paneId: string, made: string, direction: SplitDirectio
 };
 
 /**
- * The pane taken out of its tree and put beside `targetId`, a pane of its own tab (`tabId`), as a split
- * makes it: herdr moves only into another tab, herdr-core within the pane's own. A zoomed tab shows every
- * pane again, so the moved one is in view.
+ * The pane taken out of its tree and put beside `targetId`, a pane of the tab `tabId`, as a split makes
+ * it. A pane of another tab is not in this tab's tree until its labels put it in the tab
+ * (LayoutStore `moveIntoTab`): until then the edit answers `cross_tab` and writes nothing. A zoomed tab
+ * shows every pane again, so the moved one is in view.
  */
-export const moveBesideEdit = (paneId: string, tabId: string | undefined, targetId: string, split: SplitDirection) => (layout: OvisLayout): Edited => {
-  const tab = tabHolding(layout, paneId);
-  if (tab.id !== tabId) throw new AdapterError("unsupported", "herdr-core moves a pane into a tab only beside a pane of its own tab");
+export const moveBesideEdit = (paneId: string, tabId: string, targetId: string, split: SplitDirection) => (layout: OvisLayout): Edited => {
+  const tab = layout.workspaces.flatMap((workspace) => workspace.tabs).find((candidate) => candidate.id === tabId);
+  if (!tab) throw new AdapterError("unsupported", `tab ${tabId} is a tab of its own terminal: it has no splits`);
   if (!leaves(tab.root).includes(targetId)) throw new AdapterError("pane_not_found", `pane ${targetId} not found in tab ${tab.id}`);
   if (targetId === paneId) return { layout: null, reason: "same_pane" };
+  if (!leaves(tab.root).includes(paneId)) return { layout: null, reason: "cross_tab" };
   const root = splitLeaf(tab.root, targetId, paneId, split);
   return { layout: root && withTab(layout, tab.id, { root, zoomed: null }), reason: null };
 };
@@ -197,6 +200,8 @@ export function newShellLabels(place: ShellPlace): Record<string, string> {
     case "other": return place.name ? { [TAB_NAME_LABEL]: place.name } : {};
   }
 }
+/** Who opened a terminal: `user` for one a person opened in Ovis, `agent` for a FAP child. */
+export const OWNER_LABEL = "ovis.owner";
 
 /** What a close ends: a pane, a tab's panes, or a workspace's (with the rest of its repository's group when `group`). */
 export type CloseTarget = { pane: string } | { tab: string } | { workspace: string; group: boolean };
@@ -250,9 +255,10 @@ export function renamePlan(shown: SessionSnapshot, target: RenameTarget): { addr
 }
 
 /**
- * The labels that move a pane to a new tab, named `tabName`, of another workspace (`place`), or to Other
- * terminals (null): its terminal, its program and its id stay. It takes that workspace's name with it,
- * so it never renames the workspace by becoming its first terminal. `key: ""` takes a label off.
+ * The labels that move a pane to a tab, named `tabName`, of a workspace (`place`: a new tab of another
+ * workspace, or a tab that is there), or to Other terminals (null): its terminal, its program and its id
+ * stay. It takes that workspace's name with it, so it never renames the workspace by becoming its first
+ * terminal. `key: ""` takes a label off.
  */
 export function moveLabels(place: NewTab | null, tabName: string): Record<string, string> {
   const at = place === null
@@ -275,19 +281,44 @@ export interface ReadOptions {
   shown?: (terminals: Terminal[]) => HcTerminal[];
 }
 
+// Hello is shared by reads on one connection; null remembers a successful read with no warning.
+const lastLogoutWarning = new WeakMap<HelloInfo, LogoutWarning | null>();
+
 /**
  * The core read once into the snapshot a caller shows, with whether Ovis keeps its layout (ownsLayout) from the
  * same read of the app's document, and the terminals as hc listed them.
  */
 export async function readCore(hc: Pick<HcConnection, "call" | "hello">, read: ReadOptions): Promise<LayoutView & { terminals: Terminal[] }> {
-  const [list, app, ovis, hello] = await Promise.all([
+  const helloAnswer = hc.hello();
+  const protection = async () => {
+    // A scoped connection's hello/status is still from the hub. Its warning comes from machine.list.
+    if (read.host === "elsewhere") return undefined;
+    const hello = await helloAnswer;
+    if (!Bun.semver.satisfies(hello.version, ">=0.1.21")) return undefined;
+    if (!hello.methods.includes("server.status")) return hello.logoutWarning;
+    // the line's own wait, as the other calls of this read: a shorter one that runs out while hc is silent ends the
+    // whole line, every attach on it too
+    return hc.call("server.status", {}).then((status) => {
+      const warning = logoutWarning(status);
+      lastLogoutWarning.set(hello, warning ?? null);
+      return warning;
+    }, () => {
+      const last = lastLogoutWarning.get(hello);
+      return last === undefined ? hello.logoutWarning : last ?? undefined;
+    });
+  };
+  const [list, app, ovis, hello, warning] = await Promise.all([
     hc.call("terminal.list", read.all ? { all: true } : {}),
     hc.call("doc.get", { name: LAYOUT_DOC }),
     hc.call("doc.get", { name: OVIS_LAYOUT_DOC }),
-    hc.hello(),
+    helloAnswer,
+    protection(),
   ]);
-  const shown = buildSnapshot(read.shown ? read.shown(list.terminals) : list.terminals, app.value, hello.version, read.firstTurn, ovis.value, read.sessionOf, read.host);
-  return { shown, own: ownsLayout(app.value), terminals: list.terminals };
+  const terminals = read.shown ? read.shown(list.terminals) : list.terminals;
+  // MachineScopedConnection also removes times when the remote core is too old.
+  const timed = statusTimeSupported(hello.version);
+  const shown = buildSnapshot(timed ? terminals : terminals.map(({ status_ms: _time, ...terminal }) => terminal), app.value, hello.version, read.firstTurn, ovis.value, read.sessionOf, read.host);
+  return { shown: warning ? { ...shown, logout_warning: warning } : shown, own: ownsLayout(app.value), terminals: list.terminals };
 }
 
 /** What differs between the callers of a layout store. */
@@ -300,7 +331,7 @@ export interface LayoutStoreOptions {
   terminal: (address: string) => Promise<HcTerminal>;
   /** what every shell the store starts runs in, over the core's own and under a call's `env`; unset, the core's own */
   terminalEnv?: () => Promise<Record<string, string>>;
-  /** where a split starts in place of the pane's own folder; unset, that folder */
+  /** where a split or a new tab starts in place of the folder it would use; unset, that folder */
   startFolder?: (folder: string | undefined) => string | undefined;
 }
 
@@ -358,8 +389,9 @@ export class LayoutStore {
   private async runShell(labels: Record<string, string>, { cwd, env }: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
     const given = { ...await this.options.terminalEnv?.(), ...env };
     const used = Object.keys(given).length > 0 ? given : undefined;
-    // a terminal a client starts has had nothing finish yet (herdr-app docs/labels.md)
-    return (await this.hc.call("terminal.run", { keep: true, labels: { [SEEN_LABEL]: "0", ...labels }, ...(cwd !== undefined ? { cwd } : {}), ...(used ? { env: used } : {}) })).address;
+    // a terminal a client starts has had nothing finish yet (herdr-app docs/labels.md); every shell a person opens in
+    // Ovis (a workspace, a tab, a split, a worktree) is theirs (FAP design 5.2, L1): an agent's send there is not_owner
+    return (await this.hc.call("terminal.run", { keep: true, labels: { [SEEN_LABEL]: "0", ...labels, [OWNER_LABEL]: "user" }, ...(cwd !== undefined ? { cwd } : {}), ...(used ? { env: used } : {}) })).address;
   }
 
   /**
@@ -411,14 +443,16 @@ export class LayoutStore {
   }
 
   /**
-   * A new tab of a workspace, starting where that workspace's first pane works, as herdr's does, unless
-   * `cwd` says. "Other terminals" is no space of the app's: a tab there is a terminal of its own.
+   * A new tab of a workspace, starting where that workspace's first pane works, as herdr's does, or
+   * at home once that folder is gone, unless `cwd` says. "Other terminals" is no space of the app's:
+   * a tab there is a terminal of its own.
    */
   async createTab(workspaceId: string, { name, cwd, env, labels }: NewShell & { name?: string }) {
     const { shown } = await this.options.snapshot();
     const workspace = shown.workspaces.find((candidate) => candidate.workspace_id === workspaceId);
     if (!workspace && workspaceId !== OTHER_WORKSPACE_ID) throw new AdapterError("workspace_not_found", `workspace ${workspaceId} not found`);
-    const folder = cwd ?? (shown.panes.find((pane) => pane.workspace_id === workspaceId)?.cwd || undefined);
+    const worked = shown.panes.find((pane) => pane.workspace_id === workspaceId)?.cwd || undefined;
+    const folder = cwd ?? (this.options.startFolder ? this.options.startFolder(worked) : worked);
     const place: ShellPlace = workspaceId === OTHER_WORKSPACE_ID
       ? { kind: "other", name }
       : { kind: "tab", space: workspaceId, tab: this.options.newId(), workspaceName: workspace!.label, worktree: await this.worktreeLabelOf(shown, workspaceId), name };
@@ -507,6 +541,38 @@ export class LayoutStore {
     if (parent && parent !== paneId && before.panes.some((candidate) => candidate.pane_id === parent)) throw new AdapterError("unsupported", `pane ${paneId} shows under the terminal that started it: it cannot go to Other terminals`);
     const place = workspaceId === OTHER_WORKSPACE_ID ? null : { space: workspaceId, tab: this.options.newId(), workspaceName: workspace!.label, worktree: await this.worktreeLabelOf(before, workspaceId) };
     await this.label([paneId], moveLabels(place, tabName));
+    return pane;
+  }
+
+  /**
+   * A pane of another tab moved beside `targetId`, a pane of `tabId`, once an edit answered `cross_tab`
+   * (moveBesideEdit): its labels put it in that tab first, with the tab's workspace, worktree and name
+   * (moveLabels), and one edit of the document then puts it beside the target. Its terminal, its program
+   * and its id stay; a tab it leaves empty is gone, and its workspace with it, as when a last pane closes.
+   * A document that cannot be written leaves it at the right of the tab (layout-doc.ts `reconcile`), and
+   * the error says so, as a split's does. Answers the pane as it was before.
+   */
+  async moveIntoTab(paneId: string, tabId: string, targetId: string, split: SplitDirection): Promise<PaneInfo> {
+    const before = await this.ownLayout();
+    const pane = before.panes.find((candidate) => candidate.pane_id === paneId);
+    if (!pane) throw new AdapterError("pane_not_found", `pane ${paneId} not found`);
+    const target = before.panes.find((candidate) => candidate.pane_id === targetId && candidate.tab_id === tabId);
+    if (!target) throw new AdapterError("pane_not_found", `pane ${targetId} not found in tab ${tabId}`);
+    const held = (await this.options.terminal(targetId)).labels ?? {};
+    // only a tab its labels make takes another pane, as for a split
+    if (held[SPACE_LABEL] !== target.workspace_id || held[TAB_LABEL] !== target.tab_id) throw new AdapterError("unsupported", `pane ${targetId} is in a tab of its own terminal: it has no splits`);
+    const workspaceName = before.workspaces.find((candidate) => candidate.workspace_id === target.workspace_id)?.label ?? "";
+    const place = { space: target.workspace_id, tab: target.tab_id, workspaceName, worktree: await this.worktreeLabelOf(before, target.workspace_id) };
+    await this.label([paneId], moveLabels(place, held[TAB_NAME_LABEL] ?? ""));
+    let placed: { changed: boolean; reason: string | null };
+    try {
+      placed = await this.edit(moveBesideEdit(paneId, tabId, targetId, split));
+    } catch (error) {
+      const reason = error instanceof AdapterError || error instanceof HcError ? error.message : String(error);
+      throw new AdapterError("layout_not_saved", `pane ${paneId} moved into tab ${tabId}, but could not be placed ${split === "right" ? "right of" : "below"} ${targetId} (${reason}); it shows at the right of the tab`);
+    }
+    // another move of the pane between its labels and this edit took it out of the tab again
+    if (!placed.changed) throw new AdapterError("pane_not_moved", `pane ${paneId} was moved elsewhere before it could be placed beside ${targetId} (${placed.reason ?? "unchanged"})`);
     return pane;
   }
 }

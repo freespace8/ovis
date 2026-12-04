@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import type { Browser, Page } from "playwright-core";
 import { createServer } from "../server/index.ts";
 import { systemUsageContext, UsageService } from "../server/usage.ts";
+import { appContext, installClock } from "./app-context.ts";
 import { chromePath } from "./chrome-path.ts";
 import { openSettingsPage } from "./settings-page.ts";
 
@@ -36,7 +37,7 @@ function serve(name: string, updatesOff: boolean): { origin: string } {
 }
 
 async function open(origin: string): Promise<{ page: Page; asked: string[] }> {
-  const context = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await appContext(browser!, { viewport: { width: 1280, height: 800 } });
   await context.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })); });
   const signIn = await context.request.post(`${origin}/api/auth`, { data: { token: TOKEN }, headers: { "x-herdr-machine": "1", origin } });
   assert.equal(signIn.status(), 204);
@@ -44,7 +45,7 @@ async function open(origin: string): Promise<{ page: Page; asked: string[] }> {
   page.setDefaultTimeout(15_000);
   const asked: string[] = [];
   page.on("request", (request) => { if (UPDATE_REQUEST.test(new URL(request.url()).pathname)) asked.push(`${request.method()} ${new URL(request.url()).pathname}`); });
-  await page.clock.install();
+  await installClock(page);
   await page.goto(origin);
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
   await openSettingsPage(page, "About");

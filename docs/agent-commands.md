@@ -26,7 +26,14 @@ Everything here rests on three rules. A change that breaks one of them is a bug,
    as well, so a command never runs twice. The other native writes the bridge keeps are answers,
    not commands: a pending OpenCode v2 form, and the approvals of a Codex Ovis started on its own app server
    ([`server/approvals/codex.ts`](../server/approvals/codex.ts)), which subscribes to its threads
-   for them (`thread/resume`, no overrides) and starts no turn.
+   for them (`thread/resume`, no overrides). That Codex's server also takes a plain chat message
+   (never a command) as a turn of the pane's own thread while it is idle (`turn/start`), under the
+   same rule: nothing that may have reached it is typed as well. Its answer names the turn the
+   message became, and the pane's next queued message goes when the server says that turn ended
+   (`turn/completed` for its id, on the pane's own thread), not when herdr reads the pane at rest;
+   the queue types nothing into a turn the server says that thread runs. Once the server can no
+   longer tell (its connection ended, or the pane runs another thread), the queue goes by the
+   pane's status again, as for every other agent.
 3. **An outcome changes only on evidence tied to that send.** Sending a command records
    `accepted` and nothing more. A later state needs evidence that belongs to this send, listed
    under [Outcome states](#outcome-states-and-their-evidence). A screen that changed, an idle agent
@@ -42,7 +49,7 @@ types it otherwise. Only a send that is exactly one command, with no `@skill`, i
 | --- | --- | --- | --- |
 | OpenCode 2 | a server command (`GET /api/command`: `init`, `review`, `goal`, user commands), not one the TUI runs itself | `POST /api/session/{id}/command {name, text, delivery: "steer"}`, as the TUI's Enter does | the 204 answers once the command's callback ran: `native` evidence |
 | OpenCode 2 | bare `/compact` | `POST /api/session/{id}/compact` | the 200 only admits it, so the send stays `accepted` as a typed `/compact` does |
-| Codex on the server Ovis started for it (0.169 to 0.171) | bare `/plan`, only while the thread is idle (Codex's own dispatcher allows `/plan` only between tasks) | `thread/settings/update` with Plan mode, Plan's own effort (`plan_mode_reasoning_effort` from `config/read`, else the preset `collaborationMode/list` gives) and the thread's model as it is when the request goes, as the TUI's `/plan` does | the server's answer: `native` evidence |
+| Codex on the server Ovis started for it (0.169 to 0.173) | bare `/plan`, only while the thread is idle (Codex's own dispatcher allows `/plan` only between tasks) | `thread/settings/update` with Plan mode, Plan's own effort (`plan_mode_reasoning_effort` from `config/read`, else the preset `collaborationMode/list` gives) and the thread's model as it is when the request goes, as the TUI's `/plan` does | the server's answer: `native` evidence |
 | OmO (and a pi that has its control socket), Linux | `/efforts <level>`, a level `get_available_thinking_levels` offers, never `off` | `set_thinking_level {level, scope: "turn"}` on the control socket the pane's own process listens on (`<agentDir>/rpc/tui/`, found through `/proc`; [`server/omo-control.ts`](../server/omo-control.ts)): this session only, so unlike the typed command it is not remembered as the model's level, and never made every session's default | the socket's success: `native` evidence (OmO writes `thinking_level_change` only when the level changes) |
 
 A Codex `/plan` goes only to the pane's thread while it is the only one loaded on the server
@@ -327,7 +334,12 @@ records it; Claude Code records that branch on the next prompt or command.
 `GET /api/sessions/history` lists a folder's earlier sessions from each agent's own store
 ([`server/session-history.ts`](../server/session-history.ts)), newest first. It reads at most the
 first 64 KiB of a file, looks at most at 400 files and returns at most 50 rows, and refuses any
-path that resolves outside the store. Resume opens a new tab with the agent's own resume flag,
+path that resolves outside the store. Codex checks its two optional metadata stores separately
+from the rollout scan. For the append-only name index it reads the last 64 KiB instead, plus
+one preceding byte to distinguish a complete first record from a cut line. A Claude Code
+transcript longer than 64 KiB has its last 64 KiB read the same way for the titles Claude Code
+appends (`customTitle`, then `aiTitle`, then `summary`), once a recorded cwd matched the folder.
+Resume opens a new tab with the agent's own resume flag,
 only where that flag is cited in the code; a row without one has no Resume button.
 
 ## Starting an agent with a first message

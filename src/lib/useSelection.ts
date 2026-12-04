@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { paneStorageId, type Machine } from "../../shared/machines.ts";
+import { isWindowPc, paneStorageId, type Machine } from "../../shared/machines.ts";
+import { currentOtherPcs, otherPcServer } from "./relay/otherPcs.ts";
 import { fetchSession } from "./api.ts";
 import { fileFromLink, noteAfterSelection, resolveLink, type AppLink, type LinkNote } from "./deepLink.ts";
 import { linkLanding, machineGone, notificationLanding, notificationTargetFromSearch, sameLink, onNotificationTarget, type NotificationTarget } from "./notificationTarget.ts";
@@ -7,11 +8,18 @@ import { pageSearch } from "./pageQuery.ts";
 import type { TerminalPeek } from "./terminalPeek.ts";
 import { markSelection, type SelectionMark } from "./selectionMark.ts";
 import { paneAfterClose } from "./paneAfterClose.ts";
-import { lastViewedPane } from "./lastViewedPane.ts";
+import { lastViewedPane, rememberViewedPane } from "./lastViewedPane.ts";
 import type { PaneView } from "./actions.ts";
 import type { Translate } from "./i18n.ts";
 import { storedSelection, storeSelection } from "./useSplitView.ts";
 import { pcHeld, usePcNewness } from "./relay/newPcHere.ts";
+import { usePageVisible } from "./visibility.ts";
+
+/**
+ * How long, once the page shows, a PC the desktop window opened may stay out of the roster before its place is given
+ * up: the window opens it again by itself (lib/account/desktopPcs.ts: its check, then the open, each well within this).
+ */
+export const WINDOW_PC_BACK_MS = 20_000;
 
 type SelectionHint = { machine: string; pane: string; workspace: string } | null;
 /** `keepNote`: a selection the user did not make (a link, a tapped notification, a pane moved, the selection restored on load) leaves the header's note to the landings (the service worker names a tapped pane twice, before and after focus, and the second must not take the first's note away) */
@@ -28,6 +36,8 @@ export function useSelectedMachine({ initialLink, machines }: { initialLink: App
   });
   const selectedMachine = machines.find((m) => m.id === selectedMachineId);
   const snapshot = selectedMachine?.snapshot ?? null;
+  // the hosted app keeps the other PC whose pane is shown connected, from the sidebar and the inbox alike
+  useEffect(() => { currentOtherPcs()?.setInUse(selectedMachineId); }, [selectedMachineId]);
   return { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot };
 }
 
@@ -243,6 +253,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   }, [snapshot, selectedPaneId, selectedMachineId, selectedMachine?.state, linkTick, held]);
   useEffect(() => {
     storeSelection(selectedMachineId, selectedPaneId);
+    if (selectedPaneId !== null) rememberViewedPane("pc", selectedMachineId, selectedMachineId, selectedPaneId);
   }, [selectedMachineId, selectedPaneId]);
   return { selectedMachineRef, selectTarget, selectTargetRef, picks };
 }
@@ -279,7 +290,7 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
   return { selectPane };
 }
 
-export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait }: {
+export function useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait, onLanding }: {
   machinesRef: RefObject<Machine[]>;
   selectTargetRef: RefObject<SelectTarget>;
   selectionHint: RefObject<SelectionHint>;
@@ -291,9 +302,16 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
   setLinkTick: Dispatch<SetStateAction<number>>;
   load: () => Promise<void>;
   onLinkWait?: () => void;
+  /** a link or a tapped alert is about to show its place: what lies over the pane gives way to it */
+  onLanding?: () => void;
 }) {
   const onLinkWaitRef = useRef(onLinkWait); onLinkWaitRef.current = onLinkWait;
+  const onLandingRef = useRef(onLanding); onLandingRef.current = onLanding;
   const takeNotificationTarget = useCallback((target: NotificationTarget): void => {
+    const show = (machineId: string, paneId: string | null, view?: PaneView): void => {
+      onLandingRef.current?.();
+      selectTargetRef.current(machineId, paneId, view, true);
+    };
     const wait = (link: AppLink, stale: boolean): void => {
       pendingLink.current = link; pendingFile.current = null; setLinkLanded(false);
       linkSince.current = rosterSeq.current;
@@ -305,21 +323,21 @@ export function useNotificationTargets({ machinesRef, selectTargetRef, selection
     if (target.link) {
       const link = target.link;
       const landing = linkLanding(machinesRef.current, link);
-      if (landing.kind === "select") { selectTargetRef.current(link.machine, landing.pane, link.view ?? undefined, true); return; }
+      if (landing.kind === "select") { show(link.machine, landing.pane, link.view ?? undefined); return; }
       if (sameLink(pendingLink.current, link)) return;
-      selectTargetRef.current(link.machine, null, undefined, true);
+      show(link.machine, null);
       onLinkWaitRef.current?.();
       wait(link, landing.stale);
       return;
     }
     const landing = notificationLanding(machinesRef.current, target);
     if (landing.kind === "select") {
-      selectTargetRef.current(target.machine_id, target.pane_id, target.view, true);
+      show(target.machine_id, target.pane_id, target.view);
       if (target.workspace_id) selectionHint.current = { machine: target.machine_id, pane: target.pane_id, workspace: target.workspace_id };
       return;
     }
     if (sameLink(pendingLink.current, landing.link)) return;
-    selectTargetRef.current(target.machine_id, target.pane_id, target.view, true);
+    show(target.machine_id, target.pane_id, target.view);
     wait(landing.link, landing.stale);
   }, [load]);
   const takeNotificationTargetRef = useRef(takeNotificationTarget); takeNotificationTargetRef.current = takeNotificationTarget;
@@ -375,14 +393,33 @@ export function useMachineGone({ machines, pendingLink, pendingFile, pendingCrea
   rosterTick: number;
   linkTick: number;
 }) {
+  const shown = usePageVisible();
+  // when the window's PC shown here, out of the roster, must be back by: counted from the first time the page shows,
+  // and not given again by hiding and showing it
+  const backBy = useRef<{ machine: string; at: number | null } | null>(null);
+  const [giveUp, setGiveUp] = useState(0);
   useEffect(() => {
     const linked = pendingLink.current;
     const machineId = linked ? linked.machine : selectedMachineRef.current;
     const since = linked ? linkSince.current : selectionSince.current;
-    if (!machineGone(machines, rosterSeq.current, since, machineId)) return;
+    if (!machineGone(machines, rosterSeq.current, since, machineId)) { backBy.current = null; return; }
+    // The window's PCs leave after it has been away a while (desktopPcs.ts AWAY_KEEP_MS) and come back under the same
+    // id once it shows again: the place shown there (or a link's) waits for that, rather than moving to this PC. So does
+    // a PC the hosted app opens itself (relay/otherPcs.ts), listed once this device's pairings are read after a load.
+    if (isWindowPc(machineId) || otherPcServer(machineId) !== null) {
+      if (backBy.current?.machine !== machineId) backBy.current = { machine: machineId, at: null };
+      if (!shown) return;
+      backBy.current.at ??= Date.now() + WINDOW_PC_BACK_MS;
+      const left = backBy.current.at - Date.now();
+      if (left > 0) {
+        const timer = setTimeout(() => setGiveUp((count) => count + 1), left);
+        return () => clearTimeout(timer);
+      }
+    }
+    backBy.current = null;
     pendingLink.current = null; pendingFile.current = null; pendingCreate.current = null;
     setLinkLanded(true);
     selectTargetRef.current("local", null, undefined, true);
     setHeaderNote("machine-missing");
-  }, [machines, rosterTick, linkTick]);
+  }, [machines, rosterTick, linkTick, shown, giveUp]);
 }

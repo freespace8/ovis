@@ -5,6 +5,7 @@ import { Check, Pencil, Trash2, X } from "lucide-react";
 import "./DevicesPanel.css";
 
 import { ApiError, blockTailnetNodes, fetchDevices, renameDevice, revokeAllDevices, revokeDevice } from "../lib/api.ts";
+import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { useTailnetNodes } from "../lib/useTailnetNodes.ts";
 import { ownWindowHere } from "../lib/account/addThisPc.ts";
 import { methodName } from "../lib/portalAuth.ts";
@@ -37,21 +38,11 @@ export interface DevicesPanelProps {
   kindOf?: (label: string) => string | null;
   currentAction?: ReactNode;
   more?: HTMLElement | null;
-  checkSlot?: HTMLElement | null;
 }
 
-export const VIA: Record<NonNullable<HealthAuth["via"]>, string> = {
-  local: "You are on the PC itself.",
-  tailscale: "You are in as this PC's Tailscale login.",
-  device: "This is a paired device.",
-  relay: "This is a paired device, reaching the PC through the Ovis relay.",
-  token: "You are in with the access token.",
-  portal: "You are in through Portal's sign-in.",
-  link: "You are in through a private link to one herdr session.",
-  open: "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.",
-};
 
-export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kindOf, currentAction = null, more = null, checkSlot = null }: DevicesPanelProps) {
+
+export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kindOf, currentAction = null, more = null }: DevicesPanelProps) {
   const t = useT();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +55,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   const [pairingSelf, setPairingSelf] = useState(false);
   // the Tailscale devices a removal keeps out, read and blocked from this PC's own window only (server/tailnet-nodes.ts)
   const [tailnetAgain, setTailnetAgain] = useState(0);
-  const tailnet = useTailnetNodes(ownWindowHere(auth) && auth?.role !== "watch", tailnetAgain);
+  const tailnet = useTailnetNodes(ownWindowHere(auth) && auth?.role !== "watch", tailnetAgain, useMachineSessions() ?? undefined);
   const [removing, setRemoving] = useState<{ id: string | null; label: string } | null>(null);
   const [alsoBlock, setAlsoBlock] = useState<ReadonlySet<string>>(new Set());
   const offered = (tailnet?.nodes ?? []).filter((node) => !node.blocked && (node.rows.length > 0 || (node.seen_at !== null && Date.now() - Date.parse(node.seen_at) < TAILNET_RECENT_MS)));
@@ -226,13 +217,8 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
 
   const elsewhere = (
     <div className="devices-more">
-      {auth?.via !== undefined && auth.via !== "open" && <p className="settings-description">{t(VIA[auth.via])}</p>}
       {auth?.portal !== undefined && <p className="settings-description devices-portal">{t("Signed in as {name} with {method}.", { name: auth.portal.user, method: methodName(auth.portal.method) })}</p>}
       {guest && <p className="settings-hint">{t("A sign-in through Portal can read this list. Pairing and revoking devices are for the access token or a paired device.")}</p>}
-      <details className="settings-details">
-        <summary>{t("A paired device gets in on its own until you revoke it here.")}<span className="settings-details-toggle">{t("Details")}</span></summary>
-        <p className="settings-hint">{t("It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.")}</p>
-      </details>
       {revokedAll && <p className="settings-hint" role="status">{t("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out. The access token and this PC get in as before.")}</p>}
       {offered.length > 0 && !guest && !watching && (
         <SettingsRow label={t("Keep a Tailscale device out")} description={t("For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.")}>
@@ -257,10 +243,11 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   return (
     <div className="devices-panel">
       {devices === null ? <p className="settings-hint" role="status">{t("Loading…")}</p> : devices.length === 0 ? (
-        <p className="settings-hint">{t("No devices paired yet.")}</p>
+        // with nothing paired and this browser in by the open gate, its own row below says so
+        auth?.via === "open" ? null : <p className="settings-hint">{t("No devices paired yet.")}</p>
       ) : (
         <>
-        {check !== null && (checkSlot !== null ? createPortal(check, checkSlot) : <div className="devices-check">{check}</div>)}
+        {check !== null && <div className="devices-check">{check}</div>}
         <ul className="devices-list">
           {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => (
             <li key={d.id} className={!d.connection && d.via_relay && !watching && !guest && !seenLately(d) ? "devices-row is-away" : "devices-row"}>
@@ -284,13 +271,16 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
                         : <span className="settings-description">{t("Last seen {when}", { when: seenWhen(d) })}</span>}
                     {d.not_me_waiting && <span className="settings-description" role="status">{t("Not me is waiting. Revoke this device to stop its access now.")}</span>}
                   </div>
-                  {d.current && currentAction}
-                  {!guest && (
+                  {/* this device's action rides with Rename and Revoke: on a narrow row the three drop below the name together */}
+                  {((d.current && currentAction !== null) || !guest) && (
                     <div className="devices-actions">
-                      <button type="button" className="icon-button" aria-label={t("Rename {name}", { name: d.label })} onClick={() => setRenaming({ id: d.id, label: d.label })}><Pencil /></button>
-                      <button type="button" className={confirming === d.id ? "btn btn-danger" : "icon-button"} aria-label={confirming === d.id ? undefined : t("Revoke {name}", { name: d.label })} onClick={() => void revoke(d.id)}>
-                        <Trash2 aria-hidden="true" />{confirming === d.id && t("Revoke?")}
-                      </button>
+                      {d.current && currentAction}
+                      {!guest && <>
+                        <button type="button" className="icon-button" aria-label={t("Rename {name}", { name: d.label })} onClick={() => setRenaming({ id: d.id, label: d.label })}><Pencil /></button>
+                        <button type="button" className={confirming === d.id ? "btn btn-danger" : "icon-button"} aria-label={confirming === d.id ? undefined : t("Revoke {name}", { name: d.label })} onClick={() => void revoke(d.id)}>
+                          <Trash2 aria-hidden="true" />{confirming === d.id && t("Revoke?")}
+                        </button>
+                      </>}
                     </div>
                   )}
                 </>
@@ -307,11 +297,17 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
           {currentAction}
         </div>
       )}
-      {auth?.via === "open" && <>
-        <p className="settings-hint devices-open">{t(VIA.open)}</p>
-        <p className="settings-hint">{t("Pairing a device turns on the app's own sign-in, on top of any proxy sign-in: other browsers then need pairing or the access token. If your proxy already signs people in, set OVIS_TOKEN and have the proxy send it instead.")}</p>
-        <div className="phone-actions"><button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button></div>
-      </>}
+      {/* nothing paired yet: one row for this browser */}
+      {auth?.via === "open" && (
+        <div className="devices-row devices-self">
+          <div className="devices-name">
+            <span className="settings-label">{t("This device")} · {t("Not paired")}</span>
+            {/* why this browser is in, and what the press changes for everyone else, where it is pressed and seen */}
+            <span className="settings-description">{t("Anyone who can reach this address gets in until a device is paired.")}</span>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
+        </div>
+      )}
       {more !== null ? createPortal(elsewhere, more) : elsewhere}
       {confirmingAll && (
         <ConfirmDialog title={t("Revoke every paired device?")}

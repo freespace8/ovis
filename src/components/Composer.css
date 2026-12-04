@@ -1,11 +1,18 @@
+/* one bottom space: the composer's own, or most of the home indicator's when that is taller.
+   The indicator is a thin bar near the bottom edge: the box may sit 16px into its 34px inset
+   and still clear it, and the full inset left a band of nothing under the box. The held list and
+   the prompt card share it: on a rounded-screen iPhone it is their side gap too (below) */
+.composer,
+.composer-queue,
+.prompt-dock {
+  --composer-edge-gap: max(var(--space-4), calc(env(safe-area-inset-bottom, 0px) - var(--space-4)));
+}
+
 .composer {
   position: relative;
   flex: none;
   width: 100%;
-  /* one bottom space: the composer's own, or most of the home indicator's when that is taller.
-     The indicator is a thin bar near the bottom edge: the box may sit 16px into its 34px inset
-     and still clear it, and the full inset left a band of nothing under the box */
-  padding: 0 var(--space-4) max(var(--space-4), calc(env(safe-area-inset-bottom, 0px) - var(--space-4)));
+  padding: 0 var(--space-4) var(--composer-edge-gap);
   background: var(--bg-panel);
 }
 
@@ -55,6 +62,20 @@
 /* the soft keyboard covers the home indicator: the box sits just above the keyboard */
 [data-keyboard] .composer {
   padding-bottom: var(--space-2);
+}
+
+/* A rounded-screen iPhone in portrait (lib/deviceCorner.ts, lib/viewport.ts): the box sits as far
+   from the screen's sides as from its bottom edge (18px over a 34px home indicator), so with the
+   card's corner the screen's less that gap (below) the gap is even along the side, the corner and
+   the bottom. The held list and the prompt card keep the box's column. The side gap stays while the
+   keyboard is up, so focusing the box never reflows its text */
+:root[data-device-corner] .composer {
+  padding-inline: var(--composer-edge-gap);
+}
+
+:root[data-device-corner] .terminal-stack.is-chat .composer-queue,
+:root[data-device-corner] .prompt-dock {
+  width: min(calc(100% - 2 * var(--composer-edge-gap)), var(--chat-w));
 }
 
 .composer-greeting {
@@ -113,6 +134,7 @@
 }
 
 .composer-quick,
+.side-questions,
 .composer-surface,
 .composer-note,
 .composer-notices {
@@ -250,10 +272,16 @@
   white-space: nowrap;
 }
 
-/* Claude Code's plan mode as an icon after the level: it never shrinks, the model's name gives way instead */
+/* plan mode after the level, in words on a desktop and as an icon on a phone: it never shrinks, the model's name gives
+   way instead */
 .composer-mode {
   display: inline-flex;
   flex: none;
+}
+
+.composer-mode.is-text {
+  align-items: baseline;
+  white-space: nowrap;
 }
 
 .composer-mode svg {
@@ -300,7 +328,8 @@
   outline-offset: var(--ring-offset);
 }
 
-.composer-context:focus-visible::after {
+/* the ring's number: while a keyboard's focus is on a desktop's ring, and once a touch screen's is pressed */
+.composer-context:is(span:focus-visible, [aria-expanded="true"])::after {
   content: attr(data-tooltip);
   position: absolute;
   right: 0;
@@ -316,6 +345,62 @@
   line-height: var(--lh-tight);
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* A touch screen's ring is a button (ComposerContextRing.tsx) and not a positioned box: what it draws around itself
+   stands on the card, at the place the ring has in its row (the static position of both). No box of the row clips
+   it there, and the card, not the ring, bounds the number, which so never leaves a narrow phone's screen. */
+button.composer-context {
+  --context-hit: var(--pointer-target);
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  button.composer-context {
+    --context-hit: var(--touch-target);
+  }
+}
+
+/* its hit area, the glyph drawn no larger: a pointer's or a finger's target tall, and as wide as nothing else
+   answers: the pill's gap before the glyph, the pill's and the row's padding after it, up to Send's own area */
+button.composer-context::before {
+  content: "";
+  position: absolute;
+  align-self: flex-start;
+  width: calc(var(--icon-size-sm) + 2 * var(--space-2) + var(--space-3));
+  height: var(--context-hit);
+  margin: calc((var(--icon-size-sm) - var(--context-hit)) / 2) 0 0 calc(-1 * var(--space-2));
+}
+
+/* the number over the ring's row, from the card's end: one line where the card has the room, else wrapped between
+   its words into lines of a like length (a large Interface font size on a narrow phone) */
+button.composer-context[aria-expanded="true"]::after {
+  box-sizing: border-box;
+  right: var(--space-3);
+  bottom: auto;
+  align-self: flex-start;
+  max-width: calc(100% - 2 * var(--space-3));
+  transform: translateY(calc(-100% - var(--space-2)));
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/* under the pointer, pressed or open, the ring takes the strong ink at once, as the model beside it does; a ring
+   with little left keeps its red */
+@media (hover: hover) {
+  button.composer-context:not(.is-low):hover {
+    color: var(--text-strong);
+  }
+}
+
+button.composer-context:not(.is-low):is(:active, [aria-expanded="true"]) {
+  color: var(--text-strong);
 }
 
 .composer-context svg {
@@ -408,6 +493,14 @@
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
+/* On a rounded-screen iPhone in portrait without a soft keyboard, the card sits in the screen's
+   bottom corners: its corner is the screen's less the gap around it, so both curves share a centre
+   (44px on an iPhone 16 Pro, 37px on an iPhone 15; never under --radius-2xl). Above a soft
+   keyboard the flat edge returns the card to --radius-2xl */
+:root[data-device-corner]:not([data-keyboard]) .composer-surface {
+  border-radius: max(var(--radius-2xl), calc(var(--device-corner-radius) - var(--composer-edge-gap)));
+}
+
 .composer-surface:focus-within {
   border-color: var(--accent);
   box-shadow: var(--shadow-card), 0 0 0 var(--hairline) var(--accent-tint);
@@ -457,7 +550,8 @@
 @media (hover: hover) and (pointer: fine) {
   .composer-text,
   .composer-measure {
-    font-size: calc(var(--fs-chat) * var(--chat-scale, 1));
+    /* At least 11px with a mouse, even when the transcript is smaller. */
+    font-size: max(11px, calc(var(--fs-chat) * var(--chat-scale, 1)));
     line-height: var(--lh-code);
   }
 }
@@ -622,82 +716,6 @@
   .composer-controls .icon-button:hover:not(:disabled) {
     background: var(--bg-hover);
   }
-}
-
-.composer-strip {
-  --composer-strip-inset: max(var(--radius-2xl), var(--space-5));
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  width: calc(min(100%, var(--chat-w)) - 2 * var(--composer-strip-inset));
-  margin: calc(-1 * var(--space-4)) auto 0;
-  padding: var(--space-5) var(--space-3) var(--space-1);
-  border: var(--hairline) solid var(--border);
-  border-top: 0;
-  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-  background: var(--bg-elevated);
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-}
-
-.composer-strip-item {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  height: var(--chip-h);
-}
-
-.composer-strip-kind {
-  flex: none;
-  padding: 0 var(--space-1);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.composer-strip-branch {
-  margin-inline-start: auto;
-  font-family: var(--font-mono);
-}
-
-.composer-strip-path {
-  display: none;
-}
-
-.composer-strip[data-full-path] .composer-strip-folder-name {
-  display: none;
-}
-
-.composer-strip[data-full-path] .composer-strip-path {
-  display: inline;
-}
-
-.composer-strip[data-measuring] .composer-strip-item {
-  flex: 0 0 auto;
-}
-
-.composer-strip[data-measuring] .composer-strip-text {
-  overflow: visible;
-  text-overflow: clip;
-}
-
-.composer-strip-item svg {
-  flex: none;
-  width: var(--fs-xs);
-  height: var(--fs-xs);
-}
-
-.composer-strip-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
 }
 
 .composer-menu {
@@ -1035,6 +1053,7 @@
   .composer-controls-right {
     padding-right: var(--space-1);
   }
+
 
   .composer-status {
     padding: var(--space-1) var(--space-2) var(--space-2) var(--space-1);

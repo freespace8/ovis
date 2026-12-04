@@ -7,6 +7,3092 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-04
+
+### Added
+- The sidebar's PCs can be put in another order on this device: drag a PC's header onto another PC,
+  or press Alt+↑/↓ on its name. The header's PC switch and the command palette follow the same order.
+  ([#5175](https://github.com/devswha/ovis/pull/5175) by @nberenbold)
+- On Linux, choose a named answer to a live Copilot single-choice question from Chat.
+  Answer **Other** in Terminal.
+  ([#4933](https://github.com/devswha/ovis/pull/4933) by @YuuuXie)
+- Agents can browse in your own browser: Chrome, Edge, Brave, ego lite, Vivaldi or Chromium, signed in as you. Pick it
+  under Settings → Browser → Browser agents use and allow it once from `chrome://inspect/#remote-debugging`. Each agent
+  works in a window of its own and never sees your tabs, your blocked sites stay blocked, and the right panel's card
+  brings an agent's window to the front. The built-in browser stays off unless you turn it on.
+  ([#5236](https://github.com/devswha/ovis/pull/5236))
+- Attach an ACP v1 agent by adding a driver spec. Its permission requests still go to a person.
+  ([#5232](https://github.com/devswha/ovis/pull/5232))
+- When this PC's firewall keeps phones off the direct connection's port, **Direct connection** in
+  Settings says so, with the one command that opens it for this PC's system (firewalld, ufw, macOS
+  or Windows) and **Copy**.
+  ([#5235](https://github.com/devswha/ovis/pull/5235))
+- FAP callers see a child's pending questions as `requests` in `thread_read` and answer them
+  with `request_answer`. Permission requests still go to a person.
+  ([#5232](https://github.com/devswha/ovis/pull/5232))
+- An agent can list its own closed children's sessions with FAP `sessions` and go on in one with
+  `thread_create({ session })`, for Claude Code, Codex, OmO and omp.
+  ([#5232](https://github.com/devswha/ovis/pull/5232))
+- Hide the separate Agents list when agents are shown under workspaces, giving the PCs list more room.
+  ([#5237](https://github.com/devswha/ovis/pull/5237) by @sskys18)
+- Ovis installed with `install.sh` on Linux or macOS now updates from Settings → **About** →
+  **Update and restart**, as other installs do: it downloads the new release's signed binary and
+  switches to it once it answers, instead of asking you to run the installer again. Windows still
+  updates by running the installer again.
+  ([#5231](https://github.com/devswha/ovis/pull/5231))
+- Settings → Appearance → **List switch atop the sidebar** (off by default) adds a switch at the top of
+  the sidebar that shows **All** lists as before, only **Workspaces**, or only **Agents**, each alone at
+  full height, remembered per device. Agents alone lists them by state (Needs you, Working, Done, Idle),
+  or in your named groups when you have some. The **+** at the end of the switch opens New tab with
+  agent… for the workspace you have open.
+  ([#5184](https://github.com/devswha/ovis/pull/5184) by @bjonathan)
+
+### Changed
+- The message box shows a pasted, picked or dropped image as `[Image #N]` where it went in, instead of
+  the uploaded file's path, as Claude Code's prompt does. The agent still receives the path, and a
+  saved draft keeps it across a reload. Editing a label so it no longer reads `[Image #N]` takes its
+  image out of the message, and Remove on the image takes its label out of the text.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
+- A sent chat message shows each image it names as the same `[Image #N]` label where it was put,
+  instead of the uploaded file's path. The label opens the image, its thumbnail above the message
+  carries the same number, and the row shown right after sending draws them the same way. A message
+  that is only an image shows its thumbnail without an empty bubble.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
+- An alert names the window its pane is in, when herdr has a name for it: the in-app card, the system
+  notification and the push say `distark_config · ovis` rather than the project alone, so the
+  sessions of one project send alerts telling them apart.
+  ([#5208](https://github.com/devswha/ovis/pull/5208) by @jtoy)
+- The Browser panel shows one card per agent: a picture of the page it works on (press it to watch
+  it large and take control) and one line of what it is doing now, such as
+  `Clicking “First post” on News`, with its earlier steps folded behind that line. It works the same
+  for the desktop app's built-in browser and a PC's own browser. The line names the field an agent
+  types in, not what it types, and leaves out the query of an address.
+  ([#5228](https://github.com/devswha/ovis/pull/5228))
+- On herdr-core, reading a working agent's screen for a waiting card no longer reads the whole core
+  each time: with 30 working agents the server sends herdr-core about half as many requests a second.
+  ([#5230](https://github.com/devswha/ovis/pull/5230))
+- In the phone apps and app.ovis.sh, Add PC is the sidebar's last row and in the header's PC menu, and
+  opens Add PC itself with Back to the PC: there is no list of PCs to pick from on the way.
+  ([#5234](https://github.com/devswha/ovis/pull/5234))
+
+### Fixed
+- With the PC's browser for agents turned off (Settings → Browser), the app no longer asks that PC for
+  its agents' tabs every few seconds: it asks nothing until the browser is turned on, and stops again
+  once it is turned off.
+  ([#5263](https://github.com/devswha/ovis/pull/5263))
+- An image just sent from this page shows in its message at once, instead of a loading placeholder
+  for a moment while it was fetched again from the PC.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
+- Antigravity background tasks leave the active count when Ovis reads their completion notices.
+  ([#5259](https://github.com/devswha/ovis/pull/5259) by @ITCJ)
+- A message sent to Agy with a terminal prompt's icons pasted in (Nerd Font private-use characters,
+  which Agy leaves out of what it records) no longer stays under the chat as still waiting.
+  ([#5240](https://github.com/devswha/ovis/pull/5240) by @Yoonwoo-Ha)
+- Android Nightly updates can install over the previous signed Nightly without losing paired PCs or settings. Switch from a debug-signed Nightly once by uninstalling it first.
+  ([#5239](https://github.com/devswha/ovis/pull/5239))
+- Copying or quoting rendered KaTeX formulas from chat now outputs clean LaTeX instead of
+  duplicated, broken MathML and visual glyphs.
+  ([#5257](https://github.com/devswha/ovis/pull/5257) by @ITCJ)
+- In the desktop app, an account PC whose first open failed no longer stays a plain link row with
+  no workspaces under it until the window is left and shown again: it is checked and opened again by
+  itself after 10 seconds, then less often. This was most visible right after signing in, when each
+  PC holds the new sign-in for ten seconds.
+  ([#5244](https://github.com/devswha/ovis/pull/5244))
+- A GJC pane no longer reads INPUT for good after a question it asked was interrupted without an
+  answer: the next prompt clears it, so the row shows the agent working again.
+  ([#5238](https://github.com/devswha/ovis/pull/5238) by @sskys18)
+- A new version that starts but then keeps stopping within its first ten minutes is replaced by the
+  version that ran before it, and Settings says so, instead of Ovis restarting it until it gives up
+  and stays down.
+  ([#5231](https://github.com/devswha/ovis/pull/5231))
+- The masked password field no longer stays up after the program has moved past its prompt when the
+  terminal was resized at the same moment (a phone turned, its keyboard closed).
+  ([#5233](https://github.com/devswha/ovis/pull/5233))
+- The phone apps' sidebar lists every PC of the account: a PC opened through the account rather than a
+  pairing is a tree of its own too, no PC shows twice, and the PCs that are off sit in one "N PCs off"
+  fold instead of looking on.
+  ([#5234](https://github.com/devswha/ovis/pull/5234))
+- The PC whose pane is shown in the phone apps unfolds to show its workspaces, and the top bar names
+  the PC the pane is on after moving between PCs, never an internal ID.
+  ([#5234](https://github.com/devswha/ovis/pull/5234))
+- Polling a PC whose built-in server browser is turned off no longer leaves unread 404 fetch
+  responses open in the renderer; error bodies are now drained or cancelled and polling backs off
+  to once a minute on `no_server_browser` (turning the browser on in Settings reads its tabs at
+  once), preventing Linux Electron renderers from exhausting
+  their file descriptor limit and turning black after ~30 minutes.
+  ([#5256](https://github.com/devswha/ovis/pull/5256) by @almaz-uno)
+
+## [0.5.14] - 2026-12-02
+
+### Added
+- Prime Agent can be installed from Settings → Agents, and agents that may call other agents can start it on this
+  PC. Prime Agent never asks before it edits files or runs commands, so it is not selected by default and Settings says
+  so. Each one Ovis starts gets a background service of its own, stopped when it ends, and never uses yours.
+  ([#4939](https://github.com/devswha/ovis/pull/4939))
+- An agent may start another agent on another PC of yours (`agent_open` with `on`). A card on that agent's
+  chat asks you each time; choose Always allow to let that agent start there without asking, and take that
+  back in Settings > Agents at any time. On a PC that runs its own Ovis the session is driven there.
+  ([#5050](https://github.com/devswha/ovis/pull/5050))
+- Paired devices drive agent sessions through the same agent protocol (FAP) as agents do: the chat's Stop
+  and send go through it, with a receipt for each send.
+  ([#5050](https://github.com/devswha/ovis/pull/5050))
+- A nightly Android APK of main, Ovis Nightly, installs beside the store app: the daily beta
+  attaches it to the `android-nightly` prerelease with its SHA-256.
+  ([#5065](https://github.com/devswha/ovis/pull/5065))
+- A pane's menu offers Bring pane here…: it lists the panes of the PC's other tabs and moves the one
+  picked right of this pane, its terminal and running program kept. A tab it leaves empty closes; a
+  split tab keeps its other panes.
+  ([#4870](https://github.com/devswha/ovis/pull/4870) by @fivetaku)
+- Built-in desktop browser tabs now include a **Pick element** button beside the address bar: click
+  an element on the page to attach a cropped PNG screenshot and its safe element metadata (tag,
+  role, accessible label, visible text — never input or password values) directly to the chat
+  composer draft without sending it automatically.
+  ([#4943](https://github.com/devswha/ovis/pull/4943))
+- The model in the chat message box opens a menu where the agent can take a change from Ovis: an ACP
+  agent Ovis drives, a Codex Ovis started on its own server, or an OmO terminal. It lists the
+  agent's models, under a field that searches them, beside the reasoning efforts the agent reports,
+  with the effort a Codex model starts on marked Default, and shows what the agent runs after a
+  change. Any other agent's model stays display-only.
+  ([#5048](https://github.com/devswha/ovis/pull/5048))
+- An agent's message to its child while the child's turn runs no longer fails as busy: as the FAP
+  spec says for `delivery: auto` and `follow_up`, it waits behind that turn and goes when the turn
+  ends, oldest first, up to eight per child. An unkeyed `auto` send to an attached FAP agent that
+  can steer steers the running turn instead. Its receipt and watch name the queued turn from the
+  start.
+  ([#5101](https://github.com/devswha/ovis/pull/5101))
+- Agent tools take the FAP spec's `json_schema` on `thread_create`: each answer of the thread is
+  checked against it and returned as `structured_output` (or `structured_error` says why not). A
+  Codex child on its own server holds its answer to the schema itself; every other agent is asked
+  for a JSON block in its prompt.
+  ([#5104](https://github.com/devswha/ovis/pull/5104))
+- Settings > Agents has **Lead agents** (off by default, under Let agents call other agents): an agent
+  you start on this PC may open OmO agents that edit files and run commands as you in a git checkout,
+  give them their own workspace and `TMPDIR`/`DORI_*` variables, keep giving them work for up to a day,
+  read the reports they send back, and take them back after it restarts. Its agents keep running when
+  its own pane closes.
+  ([#5069](https://github.com/devswha/ovis/pull/5069))
+- Agent tools: `agent_model` reads the models and reasoning levels a child offers and picks one, and a
+  task for an OmO child may be several lines.
+  ([#5069](https://github.com/devswha/ovis/pull/5069))
+- Agent tools answer the FAP spec's `models` call with the models an agent's running child of that
+  harness offers, and `thread_create` takes `fork_from`: a Claude Code child can go on in a copy of
+  another of the caller's Claude Code children's session.
+  ([#5101](https://github.com/devswha/ovis/pull/5101))
+- A lead agent can open a Claude Code or OmO child in that agent's own accept-edits or auto
+  permission mode (the FAP spec's `accept-edits` and `auto` presets). The launch pins the mode, and
+  sends are held to it as they are for the ordinary mode. Each harness lists the presets it can hold.
+  ([#5100](https://github.com/devswha/ovis/pull/5100))
+- Agents that speak FAP over standard input and output can be attached with a JSON spec in
+  `~/.config/ovis/drivers`. They run without a terminal and can resume their own session on the
+  next turn. A lead agent may open them while Lead agents is on; they start read-only unless the
+  lead asks for a wider preset.
+  ([#5075](https://github.com/devswha/ovis/pull/5075))
+- The PC name at the top of a phone's open drawer (and in a desktop header that names the PC, as in
+  split view) opens the list of your PCs: pick one and it opens at the pane you last viewed there.
+  In the phone apps and on a hosted PC page the list ends in Other PCs, the app's own list of PCs.
+  ([#5028](https://github.com/devswha/ovis/pull/5028))
+- Agent Inbox rows show the tab's title (an auto-title, a rename or the learned first line) small
+  beside the agent's name, and an open thread's header uses it as its name, so several agents in
+  one project tell apart.
+  ([#4298](https://github.com/devswha/ovis/pull/4298) by @jimbb)
+- **Ask to join** now reaches a phone of the account with Ovis closed: the phone app, signed in and with
+  notifications allowed, gets an "Ovis" notification, and tapping it opens the PC where the device waits, with
+  its approval card. Before, only a device with that PC open in Ovis heard the request.
+  ([#4985](https://github.com/devswha/ovis/pull/4985))
+- A Custom key bar can be drawn as Lean's rounded row floating over the keyboard or as the bar
+  across the screen: Edit key bar offers the two as Bar style on a touch screen. A bar edited out
+  of Lean keeps Lean's look.
+  ([#5106](https://github.com/devswha/ovis/pull/5106))
+- The phone key bar's History key lists what you sent to this PC's terminals from this device,
+  newest first; a tap puts a line back in the input line without sending it. It keeps 50 lines a
+  PC on this device only, only lines the terminal showed (never a password) and never a line
+  that looks like a key; Clear history forgets them. The Lean and Basic bars get the key on
+  update, and lines are kept only while a History key is on the bar.
+  ([#5059](https://github.com/devswha/ovis/pull/5059))
+- Edit key bar adds text keys of your own (a command typed in, with Enter after it or not) and a
+  name for a text key, a combination or a sequence; a bar holds up to 64 keys.
+  ([#5059](https://github.com/devswha/ovis/pull/5059))
+- Settings → Terminal → Key bar layout picks the phone key bar: Lean, one rounded row over the
+  keyboard (Ctrl, Esc, Tab, the arrow pad, quick replies, Paste, the mic when dictation is on and
+  the keyboard control), Basic (the row as before, still the default) or Custom, the bar Edit
+  key bar builds, which is kept while another layout is chosen.
+  ([#5053](https://github.com/devswha/ovis/pull/5053))
+- The key bar editor adds an Arrow pad key (arrows round Enter, with Backspace, Clear line and ^C)
+  and a Quick replies key (Chat's saved replies, sent as a terminal line), and chains up to four
+  keys into one key that sends them in order, such as Ctrl+B then T.
+  ([#5053](https://github.com/devswha/ovis/pull/5053))
+- Three touch-screen switches in the key bar editor, all off by default: keys over the keyboard in
+  Chat (Esc, Tab, arrows, Enter), double-tap the terminal to paste, and vibrate on key press
+  (Android).
+  ([#5053](https://github.com/devswha/ovis/pull/5053))
+- The composer's model pill now switches a Claude Code running in a terminal too: Ovis types Claude's own
+  `/model` or `/effort` only while it waits at an empty prompt, and shows the change once Claude confirms it.
+  Claude may keep what you pick as its default for new sessions, and the panel says so. omp and Copilot
+  stay display-only, and their pill now says why.
+  ([#5089](https://github.com/devswha/ovis/pull/5089))
+- pi's approval card and its own dialog offer **Allow all for this session**: later shell commands of
+  that pi run without asking until it is started again. Settings, Agents, pi has **Ask before shell
+  commands** to start pi without Ovis's approvals (on by default).
+  ([#5029](https://github.com/devswha/ovis/pull/5029))
+- On Linux, a Prime Agent started in a terminal shows its conversation in Chat. Ovis binds a pane only to the session
+  its Prime Agent window is connected to, so two panes in one folder each show their own, a switched session is
+  followed, and anything unproven stays in Terminal.
+  ([#4946](https://github.com/devswha/ovis/pull/4946))
+- Ovis starts its server again by itself when it crashes (waiting a little longer each time, and
+  giving up after five crashes in ten minutes), instead of staying down until the next start.
+  ([#5038](https://github.com/devswha/ovis/pull/5038))
+- Settings → Permissions keeps a permission for each agent Ovis starts whose command line takes
+  one (Copilot, OpenCode, Devin, Grok, Antigravity, Oh My Pi, OmO, Command Code), started with it
+  from New workspace, New tab and New worktree, which can change it for that launch. Ovis adds the
+  flag; the agents' own settings files are not touched.
+  ([#5043](https://github.com/devswha/ovis/pull/5043))
+- Settings → Models sets the model, and the effort where the CLI has an effort flag, for every
+  agent Ovis starts whose launch takes `--model`, not only Claude Code and Codex.
+  ([#5043](https://github.com/devswha/ovis/pull/5043))
+- Factory's Droid is one of the agents Settings → Agents lists and installs. Command Code wears
+  its own mark.
+  ([#5043](https://github.com/devswha/ovis/pull/5043))
+- On Windows, `install.ps1` runs Ovis on herdr-core (the Herdr app's core) without herdr, as
+  `install.sh` does on Linux and macOS: on a PC where herdr-core answers and herdr is not installed,
+  or with `OVIS_RUNTIME=herdr-core`, it installs the release outside herdr's plugins, writes
+  `OVIS_RUNTIME=herdr-core` to `~\.config\ovis\env`, and starts Ovis now and at every sign-in (the
+  value `Ovis on herdr-core` under HKCU's Run key), so herdr's TUI no longer has to run for it.
+  An Ovis herdr plugin already switched to herdr-core in Settings > About > Terminals is moved on the
+  next install: its server is stopped, its settings and token carried over, and the plugin removed.
+  ([#5030](https://github.com/devswha/ovis/pull/5030))
+- The desktop app opens your account's other PCs itself once you sign in, the way the phone app and
+  app.ovis.sh do: its sign-in registers a key of its own ("Ovis Desktop (Mac)"), and the sidebar lists
+  every PC that key opens, checked through the relay, each a click away with full control. A desktop
+  app signed in before this asks once to sign in again.
+  ([#5138](https://github.com/devswha/ovis/pull/5138))
+- The composer's model pill switches a plain pi's model and thinking level, among pi's scoped
+  models, through the web UI's pi extension: run `bun scripts/install-pi-integration.ts` again and
+  restart pi.
+  ([#5160](https://github.com/devswha/ovis/pull/5160) by @ricardofelixb)
+- From this release on, the older Mac app (Ovis.dmg) shows one line that the new desktop app is
+  out, with a link to its download. It says that the desktop app does not show this Mac's herdr
+  terminals, and to choose Keep Both when Finder asks, so both apps stay. Closing it keeps it
+  closed.
+  ([#5155](https://github.com/devswha/ovis/pull/5155))
+- A small warning beside a PC's name says when logging out will stop its programs and how to
+  keep them running.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
+- Side questions in Chat: type `/btw <question>` to ask about the conversation without entering it, even
+  while the agent works. The answer shows in a small card above the message box (copy it, add it to
+  your message, fold it into a chip), and the card takes follow-ups until you close it. Claude Code,
+  Codex and OmO answer in a copy of the conversation that is thrown away when the card closes or after
+  30 idle minutes; agy answers through its own /btw, or from a summary when its terminal cannot take
+  one. Other agents say they cannot take side questions; OMP keeps its own /btw.
+  ([#5165](https://github.com/devswha/ovis/pull/5165))
+- Claude Code, Codex, and GitHub Copilot launched from Ovis can use the desktop app's built-in
+  browser. Each launch keeps its sign-ins separate. Watch the agent's tabs or take control from
+  the Browser panel.
+  ([#5144](https://github.com/devswha/ovis/pull/5144))
+- With a supporting account service, manage registered devices in Settings → PCs & devices → Manage account, even when no PC is open. Removing a device ends its account sign-in; signing out also retires that sign-in's device key.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- A PC can require approval before a new account device connects. Allow it on that PC or on
+  an older device of the account. The switch is off by default.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- A Mac or Windows PC that runs Ovis without the desktop app runs its agents' Ovis browser too, with the
+  PC's own Chrome or Edge. A PC with neither offers to download Chrome for Testing once, in Settings →
+  Browser.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
+- A Linux PC that runs Ovis without the desktop app runs a built-in browser of its own for the agents
+  Ovis starts there, with the PC's Chrome, Chromium or Edge and no window: turn it on in Settings →
+  Browser → Built-in browser. The right panel lists the agents' tabs of that PC, each with a small
+  picture of the page.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
+- From your phone or another PC, watch an agent's tab of that browser live and take control of it:
+  clicks, typing (Korean and other composed input included), copy and paste, and files for the
+  page's file picker, and the pointer's hover. The agent waits while you hold the tab and goes on once
+  you stop. Only a device paired with that PC can take a tab: one let in by the open LAN or Portal
+  cannot.
+  ([#5146](https://github.com/devswha/ovis/pull/5146), [#5180](https://github.com/devswha/ovis/pull/5180))
+- What an agent's tab downloads stays on that PC and is listed under Results in the right panel,
+  where any device that may read the PC's files can save it. A file too large to save through the
+  relay says so, to be saved on that PC instead.
+  ([#5146](https://github.com/devswha/ovis/pull/5146), [#5180](https://github.com/devswha/ovis/pull/5180))
+- On herdr-core 0.1.23 or later, a Claude Code or Codex pane that herdr-core lost (out of memory,
+  a reboot, the core stopped) comes back on the same conversation instead of a bare shell, on Linux
+  and macOS.
+  ([#5192](https://github.com/devswha/ovis/pull/5192))
+- While the Built-in browser is on, agents can drive it through Ovis itself, with no browser tool
+  to download: the `ovis_browser_*` calls (open, snapshot, click, type, press, select, wait,
+  screenshot, tabs, back, evaluate) are listed in the `ovis-agent` tools of every agent Ovis
+  starts whose Browser tool is not None, Codex included, and an agent typed into an Ovis terminal
+  on Linux or macOS uses them from its shell with `ovis browser`. Its tabs show under its pane in the Browser panel, where you can take
+  control.
+  ([#5204](https://github.com/devswha/ovis/pull/5204))
+- Settings → Runtime has "Keep the last screen" on a PC whose terminals come from herdr-core 0.1.23 or
+  later (Linux, macOS): a terminal that comes back after a crash shows what it showed before, under its new
+  shell. It is the Herdr app's own `restore_screen` setting, so its terminals do the same. Off by default.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- An agent row's menu in the sidebar (its ⋯ or a right-click) now also offers the actions of the tab
+  the agent sits in: **Move to workspace…**, **New tab with agent…**, **Rename tab** and **Close tab**,
+  so an agent can be moved, renamed or closed without opening it first. A split tab's Close says how
+  many panes it closes, and a tab holding a locked agent still offers no Close. Rows listed under
+  their workspace (Settings → Appearance → Agents under workspaces) get the same menu, with the
+  agent's own Pin, Lock, group and Mute alerts items.
+  ([#5125](https://github.com/devswha/ovis/pull/5125) by @bjonathan)
+
+### Changed
+- Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
+  when you ask for it, a PC's address in the SSH tab, and in the Tailscale tab the PCs of your
+  Tailscale login. The Tailscale tab no longer repeats the code with a second QR code, the address
+  field, or the reminder that the phone needs Tailscale on. The setup guide's Tailscale way still
+  shows this PC's Tailscale address as a QR code.
+  ([#4998](https://github.com/devswha/ovis/pull/4998))
+- On a phone or a tablet, Add a connection no longer draws a QR code for the device to scan off its
+  own screen. The PC's address to copy and the pairing code stay.
+  ([#4998](https://github.com/devswha/ovis/pull/4998))
+- When this PC's account no longer exists and its own window is signed in to another one, Add a
+  connection says in one line that the PC is moving to this account, instead of offering buttons for
+  a move that is already under way. If that move cannot be made, the buttons come back.
+  ([#4998](https://github.com/devswha/ovis/pull/4998))
+- Plan limits read Antigravity's quota from its own CLI (`agy --print /usage`) only. Ovis no longer
+  reads Antigravity's sign-in from the keyring or its token file, nor asks Google's quota service
+  with it, as Antigravity's terms let only its own CLI use that sign-in. Its limits are no longer
+  named by the account's email, Linux no longer needs `secret-tool` for them, and an Antigravity
+  meter you had hidden shows once more after the update: hide it again to keep it hidden. One
+  Antigravity meter stands for whichever Google account the CLI is signed in to.
+  ([#5129](https://github.com/devswha/ovis/pull/5129))
+- On a phone or tablet, a chat message's copy buttons (MD, TXT) and time no longer sit under every
+  message: tap the message to show them, tap it again to hide them.
+  ([#4980](https://github.com/devswha/ovis/pull/4980))
+- The FAP page now links the public FAP spec (github.com/sisyphuslabs/fap) and Ovis answers as it
+  says: `thread_close` of a child whose turn runs answers `turn_running` unless `force: true`
+  (`graceful: true` waits for the turn), a call Ovis does not offer is `unsupported` with its name,
+  an unknown parameter lists the ones the call takes, and a parameter sent as `null` counts as left
+  out.
+  ([#5130](https://github.com/devswha/ovis/pull/5130))
+- Agent tools follow Sisyphus Labs' FAP spec: the MCP tools and `ovis agent call` are now
+  `thread_create`, `thread_send`, `thread_read`, `thread_interrupt`, `thread_close`,
+  `thread_rename`, `thread_set_model`, `thread_set_reasoning`, `thread_list`, `harnesses`,
+  `devices` and `events`, answering `{kind: "ok"}` or `{kind: "error"}` with the spec's error
+  codes, and every create and send gives a `watch_command` that wakes the caller when the turn ends.
+  The earlier `agent_*` tools and `ovis agent <verb>` keep working for one release.
+  ([#5075](https://github.com/devswha/ovis/pull/5075))
+- A terminal open on a herdr-core PC no longer makes the server read the whole session several times a
+  second for a scroll position herdr-core does not keep: the scroll bar's poll is answered at once and
+  no longer reads every 250 ms while output scrolls, so Ovis and herdr-core use less CPU with terminals open.
+  ([#5047](https://github.com/devswha/ovis/pull/5047))
+- In the iPhone and iPad Home Screen app, a long press on a link in a chat or a Markdown file
+  opens Copy link, Open link and Share link, as on Android, instead of selecting its words.
+  ([#5025](https://github.com/devswha/ovis/pull/5025) by @Danipulok)
+- Setting up a new PC no longer sends you to make an invite, which no Ovis app makes any more: the
+  agent setup guide, the ovis-setup skill and INSTALL.md add the PC with your account id and a
+  sign-in on any device. `ovis join` and the installers' `--join-file` stay for an invite line you
+  already have, and their messages now point to `ovis login` (or `--add --account <id>`) instead of
+  asking for a new invite.
+  ([#5084](https://github.com/devswha/ovis/pull/5084))
+- The key bar layout "All keys" is now called "Basic". The choice you made is kept.
+  ([#5106](https://github.com/devswha/ovis/pull/5106))
+- In Edit key bar, a mouse drags the phone's bar sideways to see the keys past its end, as a
+  swipe does, and a wheel turns it too; a key of that bar is picked up by holding still or by
+  pulling it up out of the bar.
+  ([#5106](https://github.com/devswha/ovis/pull/5106))
+- Settings → Terminal → Edit key bar is now a palette of keys over a phone that shows the real key
+  bar. Hold a key and drag it onto the bar to add it where you drop it, drag along the bar to
+  reorder, and drag it off the bar to remove it. A tap adds or removes a key too, a picked key has
+  Move left, Move right and Remove buttons, and a keyboard moves keys with Shift and the arrow
+  keys. Undo steps back through your changes, and keys you made (text keys, combinations) stay in
+  My keys when they leave the bar.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- The key bar's mic and keyboard key stay at its right end on every layout while the other keys
+  scroll sideways under a finger; Lean no longer squeezes its keys to fit the row.
+  ([#5059](https://github.com/devswha/ovis/pull/5059))
+- The Basic bar, like Lean, shows the Input line switch only while the input line is on; its
+  Paste opens the input line with the clipboard's text. A Custom bar keeps the switch.
+  ([#5059](https://github.com/devswha/ovis/pull/5059))
+- A locked Ctrl, Alt or Shift on the key bar (two taps) shows a small lock on its key; one tap still
+  only lights it for the next key.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- The key bar's arrow pad opens at the right edge, and while the pad, Quick replies or History is open
+  the terminal moves up under it, so the cursor's row (an agent's prompt, the picked menu line) stays
+  in sight.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- A Korean letter typed while the key bar's Ctrl or Alt is on is no longer typed: nothing is sent,
+  the modifier stays on, and a note says to use the English keyboard or the key bar's ^C.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- The key bar's Show keyboard / Hide keyboard key now has the same keyboard icon on every layout
+  (crossed out when a tap hides the keyboard), and the Input line switch has the input line's own
+  icon, so the two no longer look alike.
+  ([#5062](https://github.com/devswha/ovis/pull/5062))
+- A link or a tapped alert that opens a pane while Settings is open now closes Settings, so the
+  pane is shown instead of changing behind it. Settings stays open while one of its fields still
+  holds text you typed, such as a memory note or a webhook address.
+  ([#4986](https://github.com/devswha/ovis/pull/4986))
+- The model panel is one tidy column: the models (with search only on long lists), then the reasoning levels as
+  one row. On a phone it opens as a bottom sheet. A failed first read offers Try again, and a change that gets no
+  answer within 15 seconds says so instead of spinning.
+  ([#5089](https://github.com/devswha/ovis/pull/5089))
+- Desktop taskbar, system tray, PWA and browser favicon icons now use a borderless monochrome
+  transparent Ovis sheep mark (following the Codex desktop icon style) instead of a sharp-cornered
+  navy square. On Windows and Linux, the running desktop app switches between light and dark ink to
+  match the system taskbar theme, macOS uses a native monochrome menu bar template icon while
+  keeping its rounded Dock icon, and browsers load an adaptive SVG favicon for light and dark tabs.
+  ([#5098](https://github.com/devswha/ovis/pull/5098))
+- A PC new in your account is now marked **New PC** only in Settings' list of the account's PCs. The
+  sidebar no longer shows a **New PC** row with **I didn't add this**, and the top of the screen no
+  longer shows the "New PC added to your account" notice. A new PC still never opens by itself.
+  ([#4979](https://github.com/devswha/ovis/pull/4979))
+- Each PC in the sidebar and in Settings → Devices and PCs says how it is reached, in a small word
+  beside its name: Relay, Tailscale, Same Wi-Fi, SSH or Address. A PC added through the relay shows
+  the way it is on right now, and its menu says "Tailscale, direct" or "Same Wi-Fi, direct" instead
+  of always "through the relay". An SSH PC the signed-in account does not list is marked "Outside
+  the account", and a press on that tag says how to bring it in.
+  ([#5000](https://github.com/devswha/ovis/pull/5000))
+- A PC's row in the sidebar has no buttons of its own any more: right-click its name (press and hold
+  on a phone, or Shift+F10) for its menu, which now starts with New workspace. A press on the name
+  still folds it. In Settings, removing a PC is in the same kind of menu on its row.
+  ([#5000](https://github.com/devswha/ovis/pull/5000))
+- An installed Ovis now runs as two processes instead of three: one small native launcher
+  (`ovis-launcher`) replaces the two Bun helpers that kept the server running, saving about 66 MB of
+  memory per PC. It starts the server, restarts it after a runtime switch, and puts in an update or
+  rolls it back, as before; the server itself checks for and builds updates. Releases ship it for
+  Linux, macOS and Windows with its own signed companion manifest, and `install.sh`, `install.ps1`
+  and the herdr plugin's server install put a verified copy beside the server. Where it is missing,
+  fails a check, or does not start, Ovis starts the way it did before.
+  ([#5038](https://github.com/devswha/ovis/pull/5038))
+- Settings groups its pages down the left, as T3 Code does, in a dialog a quarter larger. What
+  concerns every agent is set by topic, each page listing the agents with their marks:
+  Permissions, Models, Usage and Browser. Runtime shows this PC's herdr-core and herdr TUI and the
+  move to herdr-core. Devices and PCs is now PCs & devices, and its More settings drops the access
+  facts and the explanations. Usage draws each account's limits as bars.
+  ([#5043](https://github.com/devswha/ovis/pull/5043))
+- Settings opens with ⌘, in the Mac and desktop apps, as every Mac app's settings does, and Ovis for Mac
+  lists **Ovis → Settings…** with it. ⌘⇧, still works, a browser tab keeps ⌘, for the browser's own
+  settings, and Settings → Shortcuts changes or turns the key off as it does any other binding.
+  ([#5033](https://github.com/devswha/ovis/pull/5033) by @jtoy)
+- Settings on a phone no longer lists what a phone cannot use: Wheel scroll speed, Chat width,
+  Show the sidebar on hover and the Shortcuts page. A window too narrow to open a file beside the
+  pane no longer offers Open files.
+  ([#4982](https://github.com/devswha/ovis/pull/4982))
+- The Memory page and its waiting badge are hidden until agents get the notes; Settings →
+  Experimental → Memory turns the page on for this device.
+  ([#4982](https://github.com/devswha/ovis/pull/4982))
+- Settings → Agent calls is a page of its own under Agents, listed where agents can call others (this
+  PC on herdr-core). It used to sit at the top of Settings → Agents.
+  ([#5071](https://github.com/devswha/ovis/pull/5071))
+- Settings → Terminal shows the key bar layout on a phone-sized preview: choose Lean, Basic or
+  Custom and see the bar over the keyboard as the phone draws it, sliding to reach every key. Edit
+  key bar shows the same preview while you change the keys.
+  ([#5071](https://github.com/devswha/ovis/pull/5071))
+- Settings → Models lines the model and effort boxes up in two columns, names them, and offers the
+  models an agent lists as a choice, with **Other model…** to type one. The list comes from the
+  agent itself without opening a session: Codex's app server or the CLI's own model list (Grok,
+  Command Code, Devin, Oh My Pi, Letta); Claude Code offers its aliases. Not on Windows yet.
+  ([#5071](https://github.com/devswha/ovis/pull/5071))
+- Settings pages are shorter: the line under each page's title and the grey sentences under rows
+  that repeated the row's own description are gone. A row's description still shows when you rest
+  the mouse on it or tap its name. Agents no longer says Installed under every agent.
+  ([#4989](https://github.com/devswha/ovis/pull/4989))
+- Previous tab and Next tab have default keys, ⌘⇧[ and ⌘⇧] (Ctrl+Shift+[ and ] off a Mac). On a Mac
+  they are Chrome's, Brave's and Safari's own tab keys: a browser tab keeps them for its browser tabs,
+  and the installed app's page gets them, so they step Ovis's tab strip there; off a Mac they step it
+  in a browser tab too. A key another binding already has keeps working, and Settings → Shortcuts
+  changes or turns either off.
+  ([#5032](https://github.com/devswha/ovis/pull/5032) by @jtoy)
+- Ovis no longer follows a signed list of your account's devices: no account had one turned on, so
+  nothing changes for adding PCs or devices. `ovis add --confirm` is gone, `ovis status --json` no
+  longer has `list`, and `ovis join` refuses an invite line that names a signed list. A PC that an
+  Ovis from 0.5.10 to 0.5.13 pinned to such a list stays closed to its account's devices, and
+  `ovis status --json` says why as `problem`.
+  ([#5023](https://github.com/devswha/ovis/pull/5023))
+- The More menu opens with the pane's path alone (and an omo goal when there is one): it no longer
+  repeats the agent and title, the PC and workspace, the work time and transcript size, or how this
+  device reaches Ovis.
+  ([#4981](https://github.com/devswha/ovis/pull/4981))
+- How many sessions wait for you is said in one place per screen: the sidebar's Inbox badge while
+  the sidebar shows, otherwise the status bar or the dot on More. The folded Agents section no longer
+  adds "N need you".
+  ([#4981](https://github.com/devswha/ovis/pull/4981))
+- A tab of one pane no longer lists Close pane beside Close tab, nor Clear pane name (Rename pane saved
+  empty clears it), in its menu and in More.
+  ([#4984](https://github.com/devswha/ovis/pull/4984))
+- From 769px a lone pane under the header's tabs no longer draws its own `⋯` below the header's:
+  its actions (split, zoom, bring a pane, rename and close the tab) are in the header's More.
+  ([#4984](https://github.com/devswha/ovis/pull/4984))
+- The key bar's Input line switch, Paste and Attach files are keys of the bar: Edit key bar moves
+  them, takes them off and puts them back like any other key. Lean and Basic no longer show the
+  Input line switch: add it in Edit key bar to keep it on the bar, or switch between Direct typing
+  and Input line in Settings, Terminal, Terminal input mode. A custom bar saved before keeps it.
+  ([#5137](https://github.com/devswha/ovis/pull/5137))
+- A new device starts on the Lean key bar layout, and Restore defaults brings Lean back. A layout
+  chosen before stays.
+  ([#5137](https://github.com/devswha/ovis/pull/5137))
+- The beta page's Mac download gives the desktop app's beta (Apple silicon) instead of the older
+  Mac app.
+  ([#5155](https://github.com/devswha/ovis/pull/5155))
+- Agent state ages use the time herdr-core reports when available, including after an Ovis restart.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
+- The desktop app and **Install herdr-core** in Settings bring herdr-core 0.1.23 (was 0.1.17), with
+  its fixes since: the core recovers from a full disk, a second core with another state folder no
+  longer takes over the running one, PowerShell 7 and other programs under system PATH entries are
+  found on Windows, and the core starts on older Linux with systemd 239. On macOS the app still ships
+  the plain `herdr-core`, signed with the app, not the separate Herdr Core app. An app update moves
+  the running core to 0.1.23 and keeps its terminals.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
+- Desktop app: an agent given the built-in browser (Settings → Browser) works only on its own tabs,
+  through an endpoint on this computer that shows it nothing else. The agent also finds that endpoint in
+  `OVIS_BROWSER_CDP_URL` (its key in the file `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its
+  own can use the same tabs. OmO can be given it too, and the Browser tool row says how many running
+  agents have it. Blocked sites, the right panel and taking control work as before.
+  ([#5143](https://github.com/devswha/ovis/pull/5143))
+- Your other devices now ask once when a new device signs in to your account, instead of asking
+  once per PC. An older device can block an unfamiliar sign-in even when no PC is open.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- Two PCs with the same name (two cloud VMs both called "cursor") are told apart in the sidebar and in
+  My PCs by the start of their relay ID ("cursor · 0105"); nothing is renamed or hidden.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- An agent Ovis starts with the Ovis browser no longer needs Node.js: it drives the browser through
+  Ovis's own `ovis-agent` tools (`ovis_browser_*`) instead of a Playwright MCP that npx downloads,
+  also while agent tools are off, and keeps them when agent tools are turned off as it runs. Where
+  Ovis has no way to tell an agent's terminal apart (Windows, Linux before 6.5, servers on the herdr
+  runtime), Playwright MCP stays, and a browser tool npx would start is left out, with a line in
+  Ovis's log, when neither the server nor the terminals find npx.
+  ([#5211](https://github.com/devswha/ovis/pull/5211))
+- Settings → Browser no longer shows a start command under an agent's browser tool: Ovis adds the
+  tool only to an agent it starts (the built-in browser's with an address and token it fills in
+  then), so a copied command did nothing. The row now says in one line who gets it: for the
+  built-in browser, agents Ovis starts get it as tools and one typed in a terminal uses
+  `ovis browser`; for Playwright MCP or Chrome DevTools MCP, only agents Ovis starts get it.
+  ([#5202](https://github.com/devswha/ovis/pull/5202))
+- Agent children Ovis starts (agent calls and ACP children) are kept by herdr-core: when the OS runs out of
+  memory and stops every terminal, their panes come back as shells in place instead of vanishing.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- When herdr-core loses every terminal at once, Ovis tells you once for the PC ("all terminals stopped,
+  likely out of memory") instead of a "terminal ended" alert for each pane.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- In the desktop app, the account's other PCs are listed in the sidebar like this PC: each folds
+  open to show its workspaces, several can be open at once, and picking one no longer moves the
+  whole window to that PC. PCs that are off gather in one small "N PCs off" row.
+  ([#5193](https://github.com/devswha/ovis/pull/5193))
+- A tab the selected pane's agent opens in the Ovis browser now shows itself in the right panel, as the
+  live page, when the panel shows only the agents' tab cards; before, it was a small card to find and
+  press. It never covers a file, a web page or another tab open there, and another pane's tab stays a
+  card. The same goes for the browser a PC runs for its agents, on a wide window.
+  ([#5220](https://github.com/devswha/ovis/pull/5220))
+- Plan limits use Antigravity's `agy usage` command on CLI 1.5.22 and later. Older versions still use the CLI's `/usage` command.
+  ([#5217](https://github.com/devswha/ovis/pull/5217))
+- In the phone apps and app.ovis.sh, the other PCs you are paired with are listed in the sidebar
+  like the PC you opened: each folds open to show its workspaces, up to three at once, and picking
+  one no longer moves the whole page to that PC. A folded PC disconnects after two minutes, and
+  every other PC disconnects while the app is in the background, to save data and battery.
+  ([#5226](https://github.com/devswha/ovis/pull/5226))
+
+### Removed
+- The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
+  whose email matches an Ovis account. The account service now joins such a sign-in to that account
+  by itself, so Ovis no longer asks.
+  ([#4993](https://github.com/devswha/ovis/pull/4993))
+- The folder and branch line under the chat message box on a desktop is gone: the status bar under
+  it and the sidebar already show the workspace and its branch.
+  ([#4983](https://github.com/devswha/ovis/pull/4983))
+- The key bar's More keys button and the second row it opened: the arrow pad covers the arrows,
+  and | ~ / - are on the phone keyboard or can be added in Edit key bar.
+  ([#5053](https://github.com/devswha/ovis/pull/5053))
+
+### Fixed
+- Leaving the account no longer counts a PC as reached when this device's link to it with the
+  account key was still unanswered: the PC is named among those to revoke it on, and its pairing
+  is kept.
+  ([#4972](https://github.com/devswha/ovis/pull/4972))
+- The web app's list of your account's PCs no longer shows the PCs of an earlier sign-in under a
+  new one when another tab signs in as someone else: returning to the front page reads the new
+  sign-in from an empty list, and an answer for the earlier sign-in that lands late clears its rows
+  at once. Reading the sign-in no longer writes it on every read.
+  ([#4961](https://github.com/devswha/ovis/pull/4961))
+- An agent you reach only through a zsh or bash alias of its name (an old Claude Code install's
+  `alias claude=~/.claude/local/claude`) is now offered and starts: Ovis reads where the alias points
+  without running it, and on herdr-core starts that file with the chosen options.
+  ([#4974](https://github.com/devswha/ovis/pull/4974))
+- On herdr-core, an agent started in a new terminal whose login shell is slow to load (conda, oh-my-zsh)
+  no longer fails with "MCP config file not found": the programs the shell runs while it loads are no
+  longer taken for the agent ending, so the start waits for the agent instead of giving up early.
+  ([#5079](https://github.com/devswha/ovis/pull/5079))
+- Antigravity CLI (`agy`) tool and command approvals now appear as structured approval cards in
+  Chat with one-tap choices, verbatim commands from its conversation database, and scope badges,
+  instead of falling back to `↑`/`↓`/`Enter`/`Esc` key buttons.
+  ([#4971](https://github.com/devswha/ovis/pull/4971) by @joaomoreno)
+- **Antigravity (`agy`):** track background subagents (`invoke_subagent`) alongside background commands and timers, list running and recently ended tasks in the composer's Background tasks drawer, hold `Waiting` even when a turn rests between status reads, and render completed task/subagent notices as task-result cards in Chat.
+  ([#5064](https://github.com/devswha/ovis/pull/5064) by @joaomoreno)
+- Antigravity (`agy`) Chat no longer shows **Working…** forever after you deny a command or file edit, stop a
+  reply with Stop, Esc or Ctrl+C, or run `/compact`: the turn Agy ends there now ends in Chat too.
+  ([#5009](https://github.com/devswha/ovis/pull/5009))
+- Antigravity CLI (`agy`) 1.5.19 file creations and edits now ask in Chat with an approval card (the file, its diff and
+  agy's own choices) instead of showing no card while agy waits in the terminal. A command asked after a plan or other
+  artifact exists (its hint adds `ctrl+r Review`) gets its card too.
+  ([#5013](https://github.com/devswha/ovis/pull/5013))
+- Completed Antigravity replies in Chat now clear their unread finish state and fold intermediate
+  work blocks without switching to the terminal view.
+  ([#5121](https://github.com/devswha/ovis/pull/5121) by @imurfutur3)
+- Antigravity Chat no longer falls back to Terminal on macOS when the foreground process is named
+  `antigravity` instead of `agy`.
+  ([#4945](https://github.com/devswha/ovis/pull/4945) by @flyingcrp)
+- Antigravity (`agy`) tool calls in Chat now render clickable file links, edit diffs, line ranges,
+  and linked command paths for PascalCase tool arguments (`Path`, `AbsolutePath`, `TargetFile`,
+  `CommandLine`, `Target`/`Replacement`, `Content`, `StartLine`/`EndLine`), and display raster
+  `media` images attached to `GENERIC` tool-result steps as thumbnails backed by a session-scoped
+  image reader.
+  ([#5016](https://github.com/devswha/ovis/pull/5016) by @osen77)
+- Antigravity's question card is no longer offered once agy has exited or been suspended to a shell
+  that left its last question on screen, so an answer can no longer press Enter in that shell.
+  ([#4967](https://github.com/devswha/ovis/pull/4967))
+- Antigravity (`agy`) 1.5.19 questions: an answer typed in Chat's **Or type your own answer** box reaches agy again.
+  Agy 1.5.19 draws its write-in field without the `> ` mark Ovis looked for, so the card typed nothing and left agy
+  waiting.
+  ([#5010](https://github.com/devswha/ovis/pull/5010))
+- On an Android phone, a keyboard that composes the word it already typed again (Samsung Keyboard checks
+  each word on space, and goes on from an English word into Korean) no longer shows that word a second time
+  after the cursor in the terminal.
+  ([#5111](https://github.com/devswha/ovis/pull/5111))
+- On Linux and macOS, an agent started before Ovis restarted is heard again after the restart: its
+  approval cards show and an agent's child in a terminal (OmO above all) ends its turns, where its
+  hook used to go unanswered until the agent itself was started again. Agents started by a build
+  before this one are not taken up.
+  ([#5112](https://github.com/devswha/ovis/pull/5112))
+- Desktop app: turning on the built-in browser now also opens web links in it, unless a browser
+  for links was already chosen in Settings. Before, links kept opening in the system browser until
+  "Browser for links" was changed as well.
+  ([#4996](https://github.com/devswha/ovis/pull/4996))
+- A chat link whose address is wrapped in angle brackets, as Codex writes a path with a space in it
+  (`[report.md](</home/u/My Project/report.md>)`), now opens that file instead of showing as text,
+  and `[x](<a.md>)` no longer opens a path with the brackets in it. A link to a Windows path that
+  starts with a drive (`C:\work\a.md`, `C:/work/a.md`) opens that file too, instead of showing only
+  its label.
+  ([#5057](https://github.com/devswha/ovis/pull/5057) by @bonecool999)
+- **Chat:** show `Waiting for background tasks…` at the bottom of the transcript while a pane is at rest awaiting background work (`background_wait`), so turns waiting on background commands or subagents no longer look finished in Chat view.
+  ([#5066](https://github.com/devswha/ovis/pull/5066) by @joaomoreno)
+- Chat: the browser's find (Ctrl+F) now reaches the hidden lines of a folded code block and unfolds
+  it, and Show less on a code block at the end of the chat keeps you at the end, as a folded tool
+  output already did.
+  ([#4991](https://github.com/devswha/ovis/pull/4991))
+- In a long chat on a slow device, text already on screen no longer jumps when a PageUp or fast
+  scroll up brings in rows the chat measures a moment later: the chat keeps a row you were already
+  reading in place, not the first newly drawn row.
+  ([#4953](https://github.com/devswha/ovis/pull/4953))
+- A chat message queued behind one whose agent then exits to the shell no longer stays
+  queued forever: once no new turn shows within the start timeout, it is held for you to review
+  and send.
+  ([#4978](https://github.com/devswha/ovis/pull/4978))
+- Recover unsent text keeps two held messages with the same words as two items when storage
+  refused them and herdr was then replaced, instead of folding them into one.
+  ([#4978](https://github.com/devswha/ovis/pull/4978))
+- A Chat message to Claude Code is no longer typed into a dialog the terminal shows (`/model`'s list,
+  `/add-dir`'s confirmation) also on a short pane whose older input box is still in view above it,
+  under a herdr-core launcher, in a `claude attach` client, and (on Linux) with a relative `CLAUDE_CONFIG_DIR`.
+  ([#4954](https://github.com/devswha/ovis/pull/4954))
+- A queued Chat message that waited because Claude Code had a dialog open is now sent within a few seconds of
+  the dialog closing, instead of waiting for the agent's next status change.
+  ([#5007](https://github.com/devswha/ovis/pull/5007))
+- The chat's model pill on a Claude Code pane no longer says "Could not read the agent's models:
+  internal error" when Claude Code does not list its models to Ovis (it fails to start or answers
+  too late): the pill says to pick the model in Claude's terminal with /model instead, and a pane
+  whose conversation cannot be read yet still lists Claude's models.
+  ([#5134](https://github.com/devswha/ovis/pull/5134))
+- Earlier Claude Code sessions longer than 64 KiB now keep their `customTitle`, `aiTitle`, and
+  `summary` titles by reading a bounded 64 KiB tail window, and an explicit `customTitle` is no
+  longer overwritten by a later `aiTitle` or compaction `summary`.
+  ([#5123](https://github.com/devswha/ovis/pull/5123) by @osen77)
+- With strict mode on, starting Ovis from its other state folder no longer signs out a phone that was
+  approved on this PC's screen, in either folder.
+  ([#4987](https://github.com/devswha/ovis/pull/4987))
+- The "a new device was added" notice for a device paired with a pairing code on a PC with no
+  Ovis account now goes away once seen, instead of coming back on every page load.
+  ([#5041](https://github.com/devswha/ovis/pull/5041))
+- Chat now shows a fresh Codex pane's conversation by its last turn in a folder with more than 32
+  Codex threads, when Codex holds that thread loaded. It also does so next to an older thread of the
+  folder whose last turn ended on a very long tool output. Before, both kept the pane on
+  "Conversation unavailable". When the thread still cannot be proven, the pane stays in the terminal.
+  ([#4964](https://github.com/devswha/ovis/pull/4964))
+- Chat now shows a new Codex conversation in a folder whose older conversations Codex has compressed
+  (`.jsonl.zst`), instead of it staying in the terminal.
+  ([#5001](https://github.com/devswha/ovis/pull/5001))
+- On phones connected to herdr-core, slow drags send wheel reports sooner to fullscreen Codex and Claude Code, one per row of finger travel. herdr and other remote apps keep their existing wheel step.
+  ([#5063](https://github.com/devswha/ovis/pull/5063))
+- Flings in fullscreen Codex and Claude Code stop before their last few one-row steps become isolated jumps. Flings on herdr's three-row step glide as before.
+  ([#5063](https://github.com/devswha/ovis/pull/5063))
+- On a phone or any touch screen, tapping the context ring beside the model in the message box now
+  shows how much context is left and the token counts (`Context 44% left · 151k of 272k tokens`).
+  It showed only on hover or keyboard focus before, which a touch screen has neither of. A tap
+  outside it, Escape or typing hides it again, and the tap does not close the keyboard.
+  ([#5096](https://github.com/devswha/ovis/pull/5096))
+- Typing in the composer no longer forces a layout on every keystroke: a burst of characters is
+  measured once per animation frame, so the box keeps up with fast typing and pasting.
+  ([#4950](https://github.com/devswha/ovis/pull/4950) by @pt-act)
+- herdr-core: when the core does not answer a terminal's detach within 10 seconds, Ovis drops its
+  connection to the core and reconnects. Before, it could attach again while the core still held the
+  old view, which kept that view's size until the next key press.
+  ([#4969](https://github.com/devswha/ovis/pull/4969))
+- Closing a reply comment's form no longer overwrites the draft being edited in another split of the same pane, and
+  closing it no longer brings back a comment just saved in the other split.
+  ([#4988](https://github.com/devswha/ovis/pull/4988))
+- A stored appearance with valid dark and light themes but no valid theme choice follows the system again, instead
+  of booting dark.
+  ([#4988](https://github.com/devswha/ovis/pull/4988))
+- On a touch screen, tapping a split pane's title picks the pane without raising the on-screen keyboard.
+  ([#4988](https://github.com/devswha/ovis/pull/4988))
+- Desktop app on Linux and Windows: pressing Alt by itself no longer shows the hidden menu bar and
+  sends the next keys to it, so a terminal's Alt keys reach the pane. The menu's commands keep
+  their shortcuts (Ctrl+R, Ctrl+Q, zoom, F11), and Open in Browser and Quit stay in the tray.
+  ([#4938](https://github.com/devswha/ovis/pull/4938))
+- An attached FAP agent's late frame (one naming another turn by `turn_id`, or one written before
+  it acknowledged the prompt) no longer ends or fills the turn after it.
+  ([#5101](https://github.com/devswha/ovis/pull/5101))
+- Typing into a pane over the HTTP input and keys routes now hands an agent's child session there to you, as
+  the chat and the terminal do, so its parent agent stops sending to it.
+  ([#5051](https://github.com/devswha/ovis/pull/5051))
+- A chat message sent from the queue once the agent is free now gets its turn and receipt, as a message
+  sent at once does.
+  ([#5051](https://github.com/devswha/ovis/pull/5051))
+- An attached FAP agent's turn no longer hangs when it ends with a status Ovis does not know or
+  answers a prompt or a steer with an odd ack: the turn ends as an error, the prompt is refused and
+  the steer declined, as the spec says.
+  ([#5130](https://github.com/devswha/ovis/pull/5130))
+- An agent's child in a terminal (OmO above all) no longer keeps a finished turn open while its own
+  background job runs: the turn ends as soon as the agent's hook tells it, so messages queued behind
+  it go at once. A turn whose hook says the child began it by itself (OmO woken by its background
+  work) is now told and ended as a turn of its own, and the queue waits for it.
+  ([#5110](https://github.com/devswha/ovis/pull/5110))
+- The folder trust Antigravity CLI (`agy`) and Devin ask for at start in a new folder now shows in
+  Chat as a trust card in your language, with the folder, **Trust this folder** and **Cancel (exit)**,
+  the row under the agent's cursor highlighted, instead of `↑`/`↓`/`Enter`/`Esc` key buttons.
+  ([#5085](https://github.com/devswha/ovis/pull/5085))
+- herdr-core discovery finds hc in a Linux folder whose ACL raises its mask (or that has a default
+  ACL) when nobody else can write it, instead of refusing it as group-writable.
+  ([#4976](https://github.com/devswha/ovis/pull/4976))
+- On macOS, looking for herdr-core no longer stalls the server every five minutes re-reading each
+  folder's ACL: an answer is kept until the folder changes.
+  ([#4976](https://github.com/devswha/ovis/pull/4976))
+- On Windows, the hc that discovery checked is the one that runs: a link on the way to it can no
+  longer be repointed after the check.
+  ([#4976](https://github.com/devswha/ovis/pull/4976))
+- On herdr-core, a new workspace started with the Directory field left empty, or a split of a pane that
+  reports no folder, opens in your home folder instead of Ovis's install folder (`%LOCALAPPDATA%\ovis\bin`
+  on Windows). Reported in #5074.
+  ([#5076](https://github.com/devswha/ovis/pull/5076) by @theluckystrike)
+- On a herdr-core server, a tab created with no folder given, in a workspace whose first pane's
+  folder was removed (a deleted worktree), starts its shell at home instead of failing to start,
+  as a split already did.
+  ([#5026](https://github.com/devswha/ovis/pull/5026) by @Danipulok)
+- A Hermes conversation shows each call of a batched `tool_call` (Hermes' bridge to the tools it
+  loads when called, such as `todo_list`) as its own tool row with its name, summary and result, where
+  it showed a stack of rows named `tool_call`.
+  ([#5060](https://github.com/devswha/ovis/pull/5060) by @hs1662)
+- A finished Hermes pane's done marker clears once you have read the chat: the conversation marks a
+  turn's answer, the reply Hermes recorded as ending on the model's stop, as the other agents' do.
+  ([#5060](https://github.com/devswha/ovis/pull/5060) by @hs1662)
+- On rounded-screen iPhones in portrait, the chat input card keeps an even gap from the screen's
+  side, corner and bottom edge, its corners rounded to follow the display's (back to the standard
+  card corner above the soft keyboard).
+  ([#5105](https://github.com/devswha/ovis/pull/5105) by @joaomoreno)
+- Direct terminal typing on iOS Safari with third-party keyboard extensions (such as Doubao, Sogou,
+  or Gboard) no longer drops characters or punctuation edits when `beforeinput` and `input`
+  arrive in a later IPC turn after `keydown` (`keyCode: 229`).
+  ([#5017](https://github.com/devswha/ovis/pull/5017) by @osen77)
+- The trial join (fleet preview) runs from a temporary folder whose path holds a backslash, where the
+  line and the kit's check refused it as a kit that is not the one the line is for.
+  ([#4973](https://github.com/devswha/ovis/pull/4973))
+- Running the trial join again says that the earlier install stays, stopped, when copying the kit's
+  programs or writing its files fails, and an undo that cannot stop two background servers gives a
+  command to look at each of them.
+  ([#4973](https://github.com/devswha/ovis/pull/4973))
+- On a short screen, such as a flip phone's cover screen with its keyboard up, the key bar's arrow
+  pad shrinks to fit above the bar instead of covering it.
+  ([#5070](https://github.com/devswha/ovis/pull/5070))
+- Key bar keys now work while the phone keyboard is still composing a word (a Korean syllable half
+  typed): the word goes to the terminal first, once, then the key, and the keyboard stays up. They
+  used to do nothing until the word was finished.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- A Ctrl or Alt held on the key bar now applies to letters from a phone keyboard that composes even
+  English words (predictive text), so a locked Ctrl and c, c, c sends Ctrl+C three times instead of
+  typing "ccc".
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- With My keys full, removing a key of your own from the key bar or restoring the default bar no
+  longer silently deletes the oldest of your saved keys: the change is not made and the status line
+  says to delete one first. A key made in New key while the bar is full is now kept in My keys.
+  ([#5106](https://github.com/devswha/ovis/pull/5106))
+- A line picked from the key bar's History goes into the input line with the caret after it, so
+  typing continues the line instead of going in front of it.
+  ([#5087](https://github.com/devswha/ovis/pull/5087))
+- An Ovis updated in Settings from a version before the native launcher now runs as two processes
+  too: right after the update, and on every later start, the update's own launcher takes over from
+  the older Bun helpers, and the older version's Stop still stops it. Where that launcher cannot start, Ovis keeps running the way
+  it did before.
+  ([#5044](https://github.com/devswha/ovis/pull/5044))
+- maki's and kimi's "Waiting for input" card no longer ignores a menu selection marked with spinner
+  frames: only their recorded tool and status rows are read past a turning spinner, so an answer
+  never lands on a row the card did not show.
+  ([#4966](https://github.com/devswha/ovis/pull/4966))
+- A Mermaid diagram shown recently (the last 64) that is scrolled back into view in the chat is
+  drawn at once at its own height, instead of showing its code for about half a second while the
+  row jumps.
+  ([#5115](https://github.com/devswha/ovis/pull/5115))
+- The wheel and trackpad scroll a pi pane on a native Windows PC again. herdr keeps no history for
+  pi's full-screen view there, so the wheel now goes to pi itself (#5015).
+  ([#5021](https://github.com/devswha/ovis/pull/5021) by @junyeong-nero)
+- A PC whose account no longer exists (it was deleted, or joined into the account of the same email) now moves by
+  itself into the account you are signed in to on that PC, and shows up in your PC list. **Move this PC to this
+  account** no longer waits for ever in that case. A PC in another person's account is never moved this way.
+  ([#4956](https://github.com/devswha/ovis/pull/4956))
+- An OmO pane's Chat no longer shows `not_found` now and then on a Mac that has been up for days: the
+  small drift of its estimated boot time no longer makes Ovis take the pane's own session record for
+  another boot's.
+  ([#5049](https://github.com/devswha/ovis/pull/5049) by @Noobear)
+- omp questions answer from Chat again: a typed Other answer is accepted in omp 18, and omp 19 shows a
+  question asked in the older list form with its clean options and descriptions.
+  ([#5113](https://github.com/devswha/ovis/pull/5113) by @pt-act)
+- A password typed at a terminal's prompt right after the terminal was resized is no longer kept in
+  a draft when the connection is down: a screen still being redrawn can no longer make Ovis think the
+  prompt went away.
+  ([#5095](https://github.com/devswha/ovis/pull/5095))
+- When a PC install fails and Ovis starts the old server again (Settings -> Experimental), it no
+  longer leaves that server running beside a new one that came up meanwhile, and it stops talking to
+  the PC once Ovis quits.
+  ([#4959](https://github.com/devswha/ovis/pull/4959))
+- Android app: a PC opened after an earlier address check ended while the app was in the background
+  now gets the full 20 seconds to answer, not 5.
+  ([#4958](https://github.com/devswha/ovis/pull/4958))
+- iPhone app: when nothing listens at a PC's address, the error page now says Ovis has to run on the
+  PC, as the Android app's does.
+  ([#4958](https://github.com/devswha/ovis/pull/4958))
+- On a phone, jumping back two steps at once (a long-press on Back) with a menu open over the
+  workspace drawer no longer writes the earlier pane's address onto the drawer's step, so a reload
+  or Back and Forward there shows the pane you were on.
+  ([#4952](https://github.com/devswha/ovis/pull/4952))
+- A shared setting changed right after another change was taken back now waits its own short moment before it is
+  saved, and a save waiting as the connection drops waits for it to come back instead of going once anyway.
+  ([#4957](https://github.com/devswha/ovis/pull/4957))
+- When the relay connection to a PC drops for more than ten seconds, the phone no longer puts a red
+  "Can't reach the PC" card over the workspace list: a small dot beside that PC's name says it,
+  and tapping it shows what the reconnect found (the relay answered but the PC did not, or this
+  device reached no relay) with when it was checked, and Retry.
+  ([#5005](https://github.com/devswha/ovis/pull/5005))
+- The lost-connection mark now goes away as soon as the PC's list arrives over the restored
+  connection, instead of lingering on a busy PC until a full read happened to finish first.
+  ([#5005](https://github.com/devswha/ovis/pull/5005))
+- A phone you removed in Settings → Devices and then paired again with a code connects again over
+  Tailscale: pairing it lets its Tailscale device back in (logged as an Allow), where before its
+  terminal was cut off on every reconnect. Another pairing of that phone made before the removal now
+  stays out on every request, and the PC's own screen asks whether to allow it.
+  ([#5027](https://github.com/devswha/ovis/pull/5027))
+- A setting's explanation that was already scrolled when it came to lie over a control no longer shows its covered part from the top.
+  ([#4995](https://github.com/devswha/ovis/pull/4995))
+- In Settings, a search or a click elsewhere while a page is still loading no longer has its focus taken away when that page arrives.
+  ([#4999](https://github.com/devswha/ovis/pull/4999))
+- Closing Settings opened from a link to one of its pages no longer leaves that page's address
+  behind, so a reload afterwards stays on the pane instead of opening Settings again.
+  ([#5094](https://github.com/devswha/ovis/pull/5094))
+- On a slow device, reloading the page with Settings open no longer leaves the address naming
+  Settings and stops it from following the chat you open.
+  ([#5011](https://github.com/devswha/ovis/pull/5011))
+- With Agents under workspaces on, a pinned or filtered repository row's menu now folds the agents the row folds, and
+  New tab with agent… there no longer leaves the new agent hidden. Folding a row's agents no longer starts loading a
+  conversation, and under a filter the row's expanded state and arrow keys follow its shown agents.
+  ([#4962](https://github.com/devswha/ovis/pull/4962))
+- On supported agents the sidebar shows work as soon as a send is confirmed, without waiting
+  for the terminal's first status report or changing which answers count as unread.
+  ([#5086](https://github.com/devswha/ovis/pull/5086))
+- With Agents order set to Waiting first, an agent that starts waiting for you while the pointer or the
+  keyboard focus is in the Agents list no longer stays hidden under the closed "+N resting" line: it
+  shows under the line at once, and moves up with the others once the pointer and the focus leave.
+  The line counts the rows it still holds.
+  ([#5092](https://github.com/devswha/ovis/pull/5092))
+- On a short phone, a long agent title or workspace path no longer pushes a row menu's actions and
+  Cancel off the screen: the top of the sheet scrolls instead of growing, by touch, wheel or
+  keyboard.
+  ([#5092](https://github.com/devswha/ovis/pull/5092))
+- Stop on a terminal agent that is waiting for an answer (a dialog or question open in its terminal)
+  no longer presses the Stop key over it, where Codex read Esc as "No": it says to answer it first.
+  ([#5086](https://github.com/devswha/ovis/pull/5086))
+- A new tab that reuses a closed tab's number no longer opens its rename with the closed tab's unfinished name.
+  ([#4992](https://github.com/devswha/ovis/pull/4992))
+- In the terminal, Alt with a letter (Alt+K and the like) now reaches a program that asked for
+  xterm's modifyOtherKeys level 2, such as Pi with gentle-shell, the way Ghostty and xterm send it,
+  so its Alt shortcuts work. Other programs still get ESC before the letter, and Option+Left/Right
+  on a Mac still move by word. Not covered yet: a mirrored pane (Windows, or a PC without the PTY
+  host) still sends ESC before the letter.
+  ([#4937](https://github.com/devswha/ovis/pull/4937))
+- A terminal swipe that turns back just before the finger lifts now glides the new way, not the
+  way it went before the turn.
+  ([#4960](https://github.com/devswha/ovis/pull/4960))
+- The tap that stops a terminal swipe's glide no longer clicks the terminal: it does not raise the
+  keyboard or send a mouse click to the program.
+  ([#4960](https://github.com/devswha/ovis/pull/4960))
+- A terminal swipe's glide no longer goes on scrolling when you come back to a page you put away
+  mid-glide.
+  ([#4960](https://github.com/devswha/ovis/pull/4960))
+- Typing straight into the terminal with a Chinese input method on a Mac no longer sends a half-width
+  character where the input method gave a full-width one (the closing ” of “” came out as ").
+  ([#5124](https://github.com/devswha/ovis/pull/5124))
+- Typing straight into the terminal with an input method that pairs symbols (WeType, Sogou) now
+  types between the （） it puts in, as the input method shows, instead of after it, and no longer
+  drops the word typed there.
+  ([#5133](https://github.com/devswha/ovis/pull/5133))
+- On herdr-core, a terminal's history now scrolls smoothly: a trackpad or a finger moves the text
+  pixel by pixel instead of a row (or three) at a time, a mouse wheel notch glides over a few
+  frames, and the view settles on a whole row a moment after the last move. A wheel notch goes as
+  far as before.
+  ([#5031](https://github.com/devswha/ovis/pull/5031))
+- The native TUI refreshes its terminal list after a temporary read failure without reconnecting.
+  ([#5092](https://github.com/devswha/ovis/pull/5092))
+- An agent's child session that a person closes in Ovis is recorded as that person's close, and the
+  agent that opened it stops tracking it at once, instead of keeping it until the agent closes it.
+  ([#5086](https://github.com/devswha/ovis/pull/5086))
+- A PC taken out of its account and added back to the same account without a restart no longer gets
+  its devices' old account links back from its other state folder at the next start.
+  ([#4987](https://github.com/devswha/ovis/pull/4987))
+- Screen readers announce a refused herdr update retry once, not again with the failed update's output, and no longer announce an update that needs a restart as an alert.
+  ([#5006](https://github.com/devswha/ovis/pull/5006))
+- A source install started from the folder of the update it runs (an `ovis start` pointed there)
+  updates again from Settings, instead of saying it runs from an update's folder: the start finds the
+  source checkout that update was built from and runs that.
+  ([#5114](https://github.com/devswha/ovis/pull/5114))
+- After an update to a beta, Settings and the page show the beta's version (v0.5.14-beta.5), not the
+  release before it.
+  ([#5114](https://github.com/devswha/ovis/pull/5114))
+- Checking for updates no longer fails with "git timed out" when the release tags take more than
+  30 s to download, as the first check of a shallow source checkout on a slow link does: the tag
+  fetch now has five minutes.
+  ([#5092](https://github.com/devswha/ovis/pull/5092))
+- Subscription usage: an account signed in on several PCs now shows its latest numbers on every PC's page, with a small "Read on <PC>" note, instead of each PC's own older reading.
+  ([#4997](https://github.com/devswha/ovis/pull/4997))
+- On Windows, the installer now moves a herdr plugin switched to herdr-core in Settings to herdr-core
+  also when the plugin's settings name their own `OVIS_STATE_DIR` or `PORT`. Before, it kept the
+  plugin and kept asking to switch in Settings.
+  ([#5046](https://github.com/devswha/ovis/pull/5046))
+- Starting herdr in a Windows desktop session uses a hidden launcher instead of leaving an empty
+  terminal window open for the lifetime of the server. Where Windows Script Host is turned off or
+  blocked, herdr still starts, with the window as before.
+  ([#5034](https://github.com/devswha/ovis/pull/5034) by @Kinetic27)
+- On Windows, Chat can now show an omp conversation without a session path from herdr when the pane's omp process holds the transcript open.
+  ([#5126](https://github.com/devswha/ovis/pull/5126))
+- Windows omp chat refreshes do less work when the pane stays on the same session.
+  ([#5139](https://github.com/devswha/ovis/pull/5139))
+- Ovis for Windows' Start no longer cuts off a server that is still coming up (started by herdr or a
+  terminal moments before): its stop asks the server again once it has its turn, and leaves one that
+  answers running.
+  ([#4968](https://github.com/devswha/ovis/pull/4968))
+- Ovis for Windows' Start also clears a recorded Ovis server that hangs while herdr is not running,
+  instead of ending on "Not running" with no error.
+  ([#4968](https://github.com/devswha/ovis/pull/4968))
+- On Windows, `ovis stop` tells a recorded pid that another program now holds ("Ovis is not running
+  (pid N now belongs to another process)", which Start goes on from) apart from a process it could
+  not identify, which is reported as a failed stop, and it ends the server only through a handle
+  whose creation time is the one it checked.
+  ([#4968](https://github.com/devswha/ovis/pull/4968))
+- A chat message to a pane on herdr-core 0.1.20 or newer no longer fails after 10 seconds while text
+  typed in that terminal is still unsent, only to be typed there later. After a few seconds Ovis asks
+  herdr-core to drop the message. Once herdr-core confirms it was dropped, the chat says to send or
+  clear the text in the terminal first, and nothing is typed later. A message herdr-core had already
+  begun typing is reported as sent.
+  ([#5142](https://github.com/devswha/ovis/pull/5142))
+- On herdr, Claude Code's input cursor and other reverse-video cells show again on a light theme:
+  they are drawn in the theme's colours instead of white.
+  ([#5140](https://github.com/devswha/ovis/pull/5140))
+- Terminals draw again on the regional copy of the hosted app (`app-ap.ovis.sh`): its web server sent
+  a policy from when it was set up, which did not let the terminal's WebAssembly start. It now
+  sends the policy of the release it serves, as `app.ovis.sh` does.
+  ([#5176](https://github.com/devswha/ovis/pull/5176))
+- Two PCs of one name in your account no longer look the same in Manage account and Settings →
+  PCs & devices: each shows the start of its relay ID after its name ("Desk · 29c6"), as the sidebar
+  does, and every Remove confirm names the PC with it, so the right one is removed.
+  ([#5188](https://github.com/devswha/ovis/pull/5188))
+- The new-agent list on a Mac (and Linux) desktop app no longer leaves out Claude Code or another agent
+  that only `~/.zshrc` puts on the PATH (nvm's npm, for one) when that profile takes more than 2 s to
+  load: Ovis now waits up to 10 s for it, and reads it again later instead of keeping a slow first
+  read until Ovis restarts.
+  ([#5199](https://github.com/devswha/ovis/pull/5199))
+- An agent started from Ovis on Windows gets the Ovis browser it was given: the start no longer left it out, and
+  herdr listing the new pane before it sees the agent no longer takes the browser back.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- A FAP `thread_create` or `thread_send` with `content` blocks answers `unsupported`, as the spec asks.
+  ([#5211](https://github.com/devswha/ovis/pull/5211))
+- Chat font size and File text size now go down to 9px instead of stopping at 11px; the message
+  box with a mouse keeps its 11px minimum.
+  ([#5179](https://github.com/devswha/ovis/pull/5179) by @odfalik)
+- Interface and Terminal font size also accept 9px; defaults and maximums are unchanged.
+  ([#5179](https://github.com/devswha/ovis/pull/5179) by @odfalik)
+- While an answer streams into Chat, a half-written `**bold**`, `~~strike~~`, `*italic*`, inline
+  code or link no longer flashes as raw `**`, backticks or `[words](` until it closes: the last line
+  is drawn as it will read once whole. What is copied, and the finished answer, stay exactly as the
+  agent wrote them.
+  ([#5200](https://github.com/devswha/ovis/pull/5200))
+- With herdr-core on Linux and macOS, restarting Ovis (or the desktop app) no longer moves what you
+  were typing to "Recover unsent text" or switches every pane back to Terminal: the draft stays in the
+  message box and the chat stays open. Windows and another PC's terminals reached through herdr-core
+  keep the earlier behaviour.
+  ([#5197](https://github.com/devswha/ovis/pull/5197))
+- An agent that calls a new Codex now gets its question to that Codex; before, the new Codex started but never received it.
+  ([#5186](https://github.com/devswha/ovis/pull/5186))
+- A herdr-core someone else started with a stray `NO_COLOR` (an agent's `hc server start`) is restarted
+  once with colour on and the login shell's PATH when Ovis starts, where herdr-core 0.1.20 or later
+  allows it; its programs keep running.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- A Markdown task list's checkboxes in the chat are no longer cut off on the left.
+  ([#5182](https://github.com/devswha/ovis/pull/5182) by @ricardofelixb)
+- On Windows, Settings → Terminal runtime → Switch and restart restarts Ovis again: once Ovis had run for a few
+  seconds, its launcher no longer heard the switch (or an update to install), and Settings then said Ovis did not
+  answer although it did. Settings now tells a restart it could not confirm from Ovis not answering.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- On a phone or a narrow window, More → Browser now opens the agents' tabs of the PC's own browser:
+  watch a tab over the whole screen and take control of it, as a wide window does beside the pane.
+  ([#5190](https://github.com/devswha/ovis/pull/5190))
+- A file picked on Android for a page you control in the PC's browser now reaches the page: the
+  picker was opened a second time while it was up, which dropped the file.
+  ([#5190](https://github.com/devswha/ovis/pull/5190))
+- Scanning a PC's sign-in QR code with the Ovis app's scanner now says that the code signs a PC in
+  to an account and is for the phone's camera, instead of opening the sign-in page as if it were a
+  PC (iOS) or saying the address is not Ovis (Android).
+  ([#5213](https://github.com/devswha/ovis/pull/5213))
+- Double-clicking Chinese or Japanese in the terminal selects one word instead of the whole run up to
+  the next space. Korean, English, paths and links select as before.
+  ([#5196](https://github.com/devswha/ovis/pull/5196))
+- Double-clicking a word that wraps onto the next row after a wide character (Korean, Chinese,
+  Japanese) selects the whole word, not just the part on one row.
+  ([#5196](https://github.com/devswha/ovis/pull/5196))
+- On Windows, Chat shows a Codex conversation whose answers are short ("done", one word) too: it is found by the
+  rollout the pane's Codex holds open, not only by a long answer on screen.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- On Windows, restarting or updating Ovis no longer closes the terminals and agents in a
+  herdr-core session that Ovis started.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- The Windows installer stops the previous Ovis server when switching install modes and no longer
+  mistakes that server's response for the new install starting.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- Rerunning the Windows installer without a release ref no longer replaces a beta or a newer
+  installed release with an older stable release.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- The desktop app's tree of the account's PCs, and any device signed in to the account, now show the agents' tabs of
+  the browser a PC runs for them: their cards, the live view, Take control and the files a held tab asks for. The PC
+  refused those requests to an account-joined device, so the right panel stayed empty for that PC.
+  ([#5221](https://github.com/devswha/ovis/pull/5221))
+- After updating to a beta, `/api/health`, `ovis --version` and `ovis status` name the beta's own version, as
+  Settings → About does, instead of the release before it (and so do the version told over the relay, to telemetry,
+  and the check that another PC's offered release is not newer than this app).
+  ([#5223](https://github.com/devswha/ovis/pull/5223))
+- Switching models from chat confirms Claude Code's model-switch prompt when a conversation already has history.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Codex 0.172 and 0.173 get approval cards and exact turn ends again: Ovis connected to Codex's own
+  server only up to 0.171 and read newer versions from the screen without a word. A Codex version
+  outside the measured ones is now named in the server's log.
+  ([#5201](https://github.com/devswha/ovis/pull/5201))
+- Chat shows a Stopped divider after an interrupted Codex turn.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Codex approval cards show the whole wrapped command prefix, including the filename.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Coming back to the desktop app after using another app no longer flashes an old screen and then
+  drops you on this PC with "That link's PC is not set up here": the account's PCs open in the
+  sidebar stay connected for 10 minutes while the window is hidden or covered, and after a longer
+  absence the pane you were on waits, marked as reconnecting, until its PC is back.
+  ([#5225](https://github.com/devswha/ovis/pull/5225))
+- A newly started OmO, gjc, DeepSeek Harness or Command Code takes chat messages right away on herdr-core, instead of refusing them for about a minute as text typed in its terminal.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- An agent typed in a terminal Ovis opens finds `ovis` (`ovis browser`, `ovis agent call`) even where
+  your shell profile sets PATH from scratch: zsh and bash put the command's folder back before their
+  first prompt, without any file of yours being changed, the terminal gets the command's full path in
+  `OVIS_CLI`, and the hints Ovis gives agents and the watch command of a FAP receipt run
+  `"${OVIS_CLI:-ovis}"`. In the desktop app its own `ovis` now comes first on those terminals' PATH,
+  before an `ovis` of another install, and a one-line install's terminals name the installer's
+  `~/.local/bin/ovis`.
+  ([#5219](https://github.com/devswha/ovis/pull/5219))
+- A PC that reaches other PCs' terminals through herdr-core (`hc machine add`) over a slow link (high
+  latency, lost packets) no longer floods it with refreshes and status checks and no longer keeps
+  reconnecting after timeouts: Ovis groups the refreshes, checks less often and waits longer for an answer.
+  ([#5227](https://github.com/devswha/ovis/pull/5227) by @jstillwa)
+
+## [0.5.13] - 2026-11-28
+
+### Added
+- When a first GitHub or Google sign-in may match an existing Ovis account and the account service
+  does not join it to that account by itself (see the Account entry under Changed), Ovis offers to
+  sign into that account and add the new method, or to create a separate account.
+  ([#4903](https://github.com/devswha/ovis/pull/4903))
+- Move a PC to the Ovis account signed in on its own window without having to pair your devices again.
+  ([#4928](https://github.com/devswha/ovis/pull/4928))
+- Manage account on app.ovis.sh and in the phone app now shows the account's ways to sign in, where
+  you can add or remove one as in the desktop app. Under them, there and in the desktop app, it
+  lists the latest changes to them: the date, what changed and the number of the device that did it.
+  ([#4892](https://github.com/devswha/ovis/pull/4892))
+- Agents that may call other agents can now start Kimi Code on this PC, as they start Gemini CLI:
+  every file edit or command it asks about comes to you as an approval card.
+  ([#4452](https://github.com/devswha/ovis/pull/4452) by @mckinnon)
+- Agents that may call other agents can now start Qwen Code on this PC, as they start Gemini CLI:
+  it starts in its default approval mode, and every file edit or command it asks about comes to
+  you as an approval card.
+  ([#4453](https://github.com/devswha/ovis/pull/4453) by @mckinnon)
+- Settings → Alerts → Also send to has a Link to the pane switch: turn it off and Telegram, Slack,
+  Discord, ntfy and JSON messages carry only the text, without the link that opens the pane.
+  ([#4924](https://github.com/devswha/ovis/pull/4924))
+- Command Code 1.93.4+ (1.x) started by Ovis on local herdr-core, with the same executable in the
+  pane as the version check, now opens its own session in Chat, reports turn ends,
+  and takes one-time approvals and question answers as data. Command Code blocks its terminal prompt
+  while the mod waits, so Chat goes first: choose **Answer in terminal** or wait five minutes.
+  Without a connected viewer or a reachable hub, the terminal takes over immediately.
+  Ovis changes no Command Code settings. The session mod also supplies herdr's resume command.
+  ([#4913](https://github.com/devswha/ovis/pull/4913))
+- Command Code joins the agent pickers (New workspace, New tab with agent…, New worktree) on Linux
+  and macOS: herdr has no kind for it, so Ovis starts `cmd` in the pane's shell.
+  ([#3843](https://github.com/devswha/ovis/pull/3843) by @jimbb)
+- On a touch screen, swiping forward across the empty chat box inserts the agent's suggested
+  prompt, as Tab does on a keyboard, without turning on the suggestion chip.
+  ([#4251](https://github.com/devswha/ovis/pull/4251) by @mdobro)
+- Add a connection → Ovis relay shows this PC's address (`app.ovis.sh/s/<id>/`, the page its QR
+  code opens) on one line under "This PC is in your account.", with a button that copies it to
+  paste in any browser. Copying asks nothing of the PC; where the browser will not copy, the
+  address is selected instead.
+  ([#4911](https://github.com/devswha/ovis/pull/4911))
+- The usage strip reads Devin CLI subscription usage from the CLI's own `credentials.toml`: the daily
+  and weekly quota windows and the USD overage balance, with `devin auth login` as the sign-in tab.
+  ([#4891](https://github.com/devswha/ovis/pull/4891) by @andycjw)
+- Latin American Spanish is available in the dictation language list.
+  ([#4920](https://github.com/devswha/ovis/pull/4920))
+- herdr-core: a pasted or attached image in a terminal on a machine the core reaches lands beside
+  that terminal on that machine, and its path there goes into the prompt.
+  ([#4926](https://github.com/devswha/ovis/pull/4926))
+- Kimi Code can be installed from Settings → Agents, with Moonshot AI's own install commands for
+  macOS, Linux and Windows; its sign-in opens Kimi Code, where `/login` signs in.
+  ([#4452](https://github.com/devswha/ovis/pull/4452) by @mckinnon)
+- The Subscription usage strip and Settings read Kimi Code's plan limits — the 5-hour session,
+  the week, the month and its code share, plus Extra Usage spend — through the Kimi CLI's own
+  sign-in (`kimi login` is offered for signing in).
+  ([#4452](https://github.com/devswha/ovis/pull/4452) by @mckinnon)
+- In the desktop app, Settings → Chat → Browser for links can now pick Ovis's built-in browser
+  while it is turned on: a web link you click opens in a tab beside the pane. The default stays the
+  system browser.
+  ([#4915](https://github.com/devswha/ovis/pull/4915))
+- Qwen Code can be installed from Settings → Agents, with Qwen's own install commands for macOS,
+  Linux and Windows; its sign-in opens Qwen Code, where `/auth` signs in.
+  ([#4453](https://github.com/devswha/ovis/pull/4453) by @mckinnon)
+- A PC on a relay of its own that also names an app of its own (`OVIS_RELAY_APP_URL`) now shows a
+  code to type beside the QR code, held on that relay, and says which app to type it in. The app
+  must be built with `OVIS_RELAY_URL` set to that relay, so it looks typed codes up there: a phone's
+  Home Screen app, which cannot open a QR link, then pairs with the code. Such a PC can also be
+  added from another PC over Tailscale, which looks its code up on its relay.
+  ([#4616](https://github.com/devswha/ovis/pull/4616) by @Danipulok)
+
+### Changed
+- The privacy policy and store privacy answers now say that signing in with GitHub or Google keeps
+  a keyed fingerprint of your verified email address, never the address itself, so the account
+  service can tell you when you may already have an account made with another provider.
+  ([#4904](https://github.com/devswha/ovis/pull/4904))
+- Account: a first sign-in with a new method whose verified email your Ovis account already has
+  joins that account instead of making a second one, where the account service has this turned on.
+  The device says which account it signed in to, with **Not my account**; your other devices show
+  the new method in Manage account with **Not me** for 24 hours, during which it cannot change the
+  account's sign-in methods, sign every device out or delete the account. Sign in with Apple on
+  iPhone now shares its email with the account service for this, which keeps only a keyed
+  fingerprint of it.
+  ([#4931](https://github.com/devswha/ovis/pull/4931))
+- Settings → Agents order → Activity orders the agents of every PC together, by when this server
+  saw each one change, so an agent on a later PC moves above an earlier PC's rows when you work
+  with it. The order survives a reload and a restart, and every browser shows the same one. With
+  one PC, nothing changes.
+  ([#4629](https://github.com/devswha/ovis/pull/4629) by @jokkopucko)
+- Desktop app: **Keep Computer Awake → While an Agent Is Working** is on by default while the
+  computer is plugged in, so a PC no longer falls asleep in the middle of an agent's work and drops
+  off for phones and browsers. On battery it still lets the computer sleep unless **Also on
+  Battery** is on, and a choice made in the tray before, off included, is kept.
+  ([#4894](https://github.com/devswha/ovis/pull/4894))
+- The Inbox list beside an open chat on a wide screen shows how long each agent has been in its
+  state at the end of its name, as the phone's list and the Agents list do, not only in its tooltip.
+  ([#4910](https://github.com/devswha/ovis/pull/4910) by @maxdata)
+- A PC that is out of reach is explained by what was seen, not by a list of guesses: "The relay
+  answered, but the PC did not", "This device could not reach the relay" or "The relay turned this
+  device away", with when this device last checked and when the PC was last seen. Opening an
+  offline PC says the same instead of "its relay or power is off, it has no network, or Ovis is not
+  running on it".
+  ([#4909](https://github.com/devswha/ovis/pull/4909))
+- The privacy policy says that Sign in with Apple, when you choose to share your address with Apple, also keeps a keyed
+  fingerprint of that verified address (never the address, and never one Apple hides).
+  ([#4932](https://github.com/devswha/ovis/pull/4932))
+- The privacy policy says the verified-email fingerprint and its masked form keep the ways you sign in with the same address in one account, and that Not me takes one off again.
+  ([#4935](https://github.com/devswha/ovis/pull/4935))
+- Self-hosting a relay and an app: rebuild the app with `OVIS_RELAY_URL` set to your relay. An app
+  built without it looks typed codes up on Ovis's relay, so it finds no PC for the code your PC now
+  shows; the QR code still pairs.
+  ([#4616](https://github.com/devswha/ovis/pull/4616) by @Danipulok)
+- With a mouse and Direct typing, a terminal's password prompt is answered in the terminal
+  itself, as in any terminal: the masked password field no longer covers it. On a touch screen
+  the field still comes up, so the phone keyboard does not learn the password. Settings →
+  Terminal → Password field turns it on or off for each device. The chat view and Input line
+  keep the field, since a prompt puts their text box away.
+  ([#4918](https://github.com/devswha/ovis/pull/4918))
+
+### Fixed
+- Chat: a pasted, picked or dropped image's path goes where it was pasted or picked (a drop: the
+  start), following what is typed while it uploads, instead of always at the start of the message.
+  Focus and the selection stay as they were, files picked together keep their order, and an edit
+  in the box never puts the path inside a word. Erasing or typing over an image's path detaches
+  the image from the message (undo brings both back), and a draft replaced while an image uploads
+  never gets its path.
+  ([#3980](https://github.com/devswha/ovis/pull/3980) by @maslianok)
+- Screen readers no longer announce recycled chat history or individual sidebar badges. They hear
+  new completed replies and know which background agent needs input or has finished.
+  ([#4919](https://github.com/devswha/ovis/pull/4919))
+- The address follows a pane that takes over while Settings is open, also after a menu or a drawer
+  was closed on that page.
+  ([#4906](https://github.com/devswha/ovis/pull/4906))
+- Phone: Back pressed right after a sheet closes goes to the page before it, also when the browser
+  told the app nothing of the sheet's own step back: the address no longer changes alone while the
+  screen stays, and an address change made as the sheet closed is no longer left unwritten.
+  ([#4906](https://github.com/devswha/ovis/pull/4906))
+- File previews opened after a sheet refuses Back use the selected pane's address also in browsers
+  that tell the app nothing of their history entries (Safari and Firefox without the Navigation API).
+  ([#4906](https://github.com/devswha/ovis/pull/4906))
+- Adding an agent's folder to a shell profile no longer requires pressing Check again to find it.
+  ([#4927](https://github.com/devswha/ovis/pull/4927))
+- A focused Ovis window no longer hides an unanswered question or a finished turn indefinitely.
+  If there is still no reply or new turn after five minutes, the alert goes out.
+  ([#4916](https://github.com/devswha/ovis/pull/4916))
+- Settings → Agents says Antigravity is using a Gemini API key instead of showing a keyring
+  warning or sign-in button.
+  ([#4454](https://github.com/devswha/ovis/pull/4454) by @mckinnon)
+- Read Antigravity Starter plan limits from the CLI when the quota service refuses the request.
+  ([#4454](https://github.com/devswha/ovis/pull/4454) by @mckinnon)
+- Subscription usage shows Claude's per-model weekly limit (Fable) again while Claude's status line
+  is fresh: the usage endpoint is still asked once, and again every six hours, for what the status
+  line does not carry. The five-hour and weekly numbers still come from the status line.
+  ([#4940](https://github.com/devswha/ovis/pull/4940))
+- Chat shows Claude Code conversations again when `~/.claude` is a link to a folder you own elsewhere, such as a dotfiles folder.
+  ([#4936](https://github.com/devswha/ovis/pull/4936))
+- A message queued behind one Ovis sent to a Codex it started on herdr-core now waits for Codex's own
+  word that the turn ended. It is no longer typed into a turn that is still running when the pane's
+  status lags, and no longer held as "the next turn did not start in time" when Codex had already
+  taken the turn.
+  ([#4897](https://github.com/devswha/ovis/pull/4897))
+- Chat again shows the native conversation of a Codex TUI on the app server Ovis started beside it
+  on Linux PCs whose `ss` prints socket numbers past 2^31 as negative (iproute2 6.1, as on Ubuntu
+  24.04), instead of the terminal's scrollback.
+  ([#4930](https://github.com/devswha/ovis/pull/4930))
+- Codex chat can read a native conversation through a verified local tmux attachment when the
+  Codex process holds its transcript open, or its own app server holds the transcript and its
+  writer lock. A shared daemon or an unproven attachment keeps the terminal view.
+  ([#3762](https://github.com/devswha/ovis/pull/3762) by @rasperepodvipodvert)
+- File previews opened after a sheet refuses Back use the selected pane's address in Chromium browsers without the Navigation API.
+  ([#4888](https://github.com/devswha/ovis/pull/4888) by @iyuzhang)
+- A Grok background-task notice split across log records no longer ends the turn's wait for its
+  running tasks.
+  ([#4929](https://github.com/devswha/ovis/pull/4929))
+- herdr-core: on a machine the core reaches (`hc machine add`), the Files view, the folder picker and
+  file previews now open that machine's files instead of failing with "The PC could not read the
+  file", up to 8 MB a file.
+  ([#4926](https://github.com/devswha/ovis/pull/4926))
+- A hosted app built with no account service (`OVIS_ACCOUNT_SERVICE_URL=off`) said the device was
+  offline and refused to open a PC whenever the browser said so, even on a working network. It now
+  asks its own address first and opens the PC when that answers.
+  ([#4900](https://github.com/devswha/ovis/pull/4900))
+- Adding a PC that runs two Ovis servers on herdr-core no longer shows two identical "Use Ovis on this
+  PC" buttons: each names its port, and one newer than this app says to update this app first.
+  ([#4880](https://github.com/devswha/ovis/pull/4880))
+- A pane running Qwen Code is named Qwen Code: its own `qwen-code` status report was not
+  matched to the Qwen agent, so the pane showed the raw name and the Qwen draft reading never ran.
+  ([#4453](https://github.com/devswha/ovis/pull/4453) by @mckinnon)
+- Hosted app: a page that went (or a list that closed) before its check of your other PCs opened a
+  connection no longer keeps the next page from checking them for a minute. A check that reached
+  any PC still counts toward the relay's limit as before.
+  ([#4902](https://github.com/devswha/ovis/pull/4902))
+- Keys typed at a sudo prompt that shows a star for each key (pwfeedback) stay out of held
+  drafts while the stars grow.
+  ([#4918](https://github.com/devswha/ovis/pull/4918))
+- With the desktop built-in browser selected for links, localhost links in an SSH pane's terminal
+  or chat open the service on the SSH PC in that browser's separate profile.
+  ([#4923](https://github.com/devswha/ovis/pull/4923))
+- A GJC pane whose turn ended while a background subagent or command it started still runs reads BG
+  with its task count, not DONE, and alerts its finish once that work is delivered and answered.
+  ([#3880](https://github.com/devswha/ovis/pull/3880) by @sskys18)
+
+## [0.5.12] - 2026-11-27
+
+### Added
+- Agents that may call other agents can now start Gemini CLI and Kiro CLI on this PC, as they
+  start agy: every permission either asks for comes to you as an approval card. Both appear in
+  Settings → Agents once installed, with their official install commands.
+  ([#4861](https://github.com/devswha/ovis/pull/4861))
+- Choose how assistant Markdown replies are styled in Chat from Settings → Appearance → Chat Markdown (`Editorial`, `Tinted`, `Colorful`, or `Plain`; defaults to `Editorial`), synced across devices and rendered using the active theme's colors while keeping clickable file chips and file previews unchanged.
+  ([#4821](https://github.com/devswha/ovis/pull/4821))
+- Quote selected Chat text into the current message with Mod+Shift+9. The shortcut can be changed in Settings and is shown in the existing Quote button's tooltip; it does not send the message or handle keys in text fields or Terminal mode.
+  ([#4664](https://github.com/devswha/ovis/pull/4664) by @odfalik)
+- Open the phone workspace drawer with a flat rightward swipe from mid-screen, while strokes
+  that start flat and turn vertical keep scrolling. Short, slow openings near the right edge
+  stay open; divider-started leftward swipes still close an open drawer. Opening works while
+  an answer streams, yields to reader scrolling before claiming, and discards pending terminal
+  touch input. A delayed send receipt keeps an already-open drawer open.
+  ([#3767](https://github.com/devswha/ovis/pull/3767) by @chung-song)
+- An agent setup skill, `skills/ovis-setup/SKILL.md`: a coding agent on a new PC installs Ovis, leaves it
+  running and adds the PC to your Ovis account with an invite you made (or a sign-in when there is
+  none), with no questions in a terminal, and checks it with `ovis status --json`. It keeps the invite
+  in a file only you can read and deletes it after. [docs/agent-setup.md](docs/agent-setup.md) has the
+  one sentence to paste to the agent.
+  ([#4586](https://github.com/devswha/ovis/pull/4586))
+- `PUT /api/preferences` takes an optional `expected_revision`; when another write came first it
+  saves nothing and answers 409 `revision_conflict` with the current document.
+  ([#4858](https://github.com/devswha/ovis/pull/4858))
+- The compact pairing window shows this PC's ID under the code, so you can check that the phone
+  found the right PC.
+  ([#4615](https://github.com/devswha/ovis/pull/4615) by @Danipulok)
+
+### Changed
+- Adding a PC over SSH shows which stage it is in ("Step 2 of 4") with a thin progress bar while it
+  connects, checks, installs and starts the PC, instead of a line of text alone.
+  ([#4811](https://github.com/devswha/ovis/pull/4811))
+- A one-question card from a Claude Code that Ovis started is now answered through Claude's own
+  hook instead of key presses: the option you pick, or the words you type, reach Claude whole, even
+  when the pane cut the dialog. Multiple choice, previews and questions asked a tab at a time still
+  go as keys.
+  ([#4842](https://github.com/devswha/ovis/pull/4842))
+- A GitHub Copilot CLI (1.0.109 or later) that Ovis starts tells Ovis its session and the end of each
+  turn through a hook plugin mounted for that launch alone (`--plugin-dir`), so Chat shows the
+  session that very process runs and the pane reads DONE as soon as the turn ends. Copilot's own
+  settings, hooks and installed plugins are left as they are.
+  ([#4854](https://github.com/devswha/ovis/pull/4854))
+- In the iPhone and iPad Home Screen app on iOS or iPadOS 17 and later, HTTPS links to another
+  site open in Safari, where you are signed in, instead of the app's own browser view.
+  ([#4613](https://github.com/devswha/ovis/pull/4613) by @Danipulok)
+- Ovis for Mac: the window draws no title bar over Ovis. The header takes its place, as in the Codex
+  and Claude apps, with the traffic lights at its left, and a drag on its empty space, or on the inbox's
+  top bars, moves the window.
+  ([#2642](https://github.com/devswha/ovis/pull/2642) by @todor-a)
+- Answering an OmO question that does not wait (the widget over OmO's input box) from Chat now goes
+  to OmO as data on its control socket, without opening the form and pressing keys, when the call
+  asks that one question; other questions are answered with keys as before.
+  ([#4851](https://github.com/devswha/ovis/pull/4851))
+- A watched OpenCode 2 pane whose service Ovis already follows now shows a question card, and closes
+  it after an answer from the terminal or an interrupt, as soon as OpenCode announces it rather than
+  on the next half-second check, with no "waiting for input" card in between.
+  ([#4847](https://github.com/devswha/ovis/pull/4847))
+- Both fields for a typed pairing code put the dash in by themselves after the first five
+  characters, so it is clear that the dash is not needed. Backspace still removes it, and a word a
+  keyboard composes gets the dash once it is committed.
+  ([#4614](https://github.com/devswha/ovis/pull/4614) by @Danipulok)
+- A pi pane started from Ovis shows its context ring from pi's own count (its live model's window
+  and the tokens it holds), also for a model pi has built in, where the ring used to be missing.
+  ([#4849](https://github.com/devswha/ovis/pull/4849))
+- New workspace offers the ten most recent folders (up from eight). When more are kept, the `+N`
+  list ends with **Show N more**, which adds the next ten without closing it; on a phone the `+N`
+  chip at the end of the row adds them.
+  ([#4755](https://github.com/devswha/ovis/pull/4755) by @jimbb)
+- The card of a PC that a sign-in code listed in your account can now be closed on this device; the
+  PC stays in the account, unconfirmed, and Manage account → PCs lists it with Remove. A new
+  listing shows its card again, and a listing from another day shows its date beside the time.
+  ([#4832](https://github.com/devswha/ovis/pull/4832))
+- Subscription usage says why an account's limits could not be read (the provider is busy or down,
+  it answered too slowly, it sent something that is not its usage, this PC could not connect, or
+  the Hub could not read the account) instead of "could not be reached" for all of them, and a
+  failed or rate-limited Claude sign-in on this PC also offers to read Claude's status line.
+  ([#4845](https://github.com/devswha/ovis/pull/4845))
+- A Claude that Ovis starts now keeps the limits its status line shows, and Subscription usage
+  shows them before asking Claude's usage endpoint, without the Settings switch.
+  ([#4845](https://github.com/devswha/ovis/pull/4845))
+
+### Removed
+- The desktop app no longer carries node-pty: its terminals run in hc, and a private sign-in
+  terminal runs on the app's Rust PTY host (on Windows, where there is none, a sign-in from
+  Settings offers a terminal tab instead).
+  ([#4824](https://github.com/devswha/ovis/pull/4824))
+- The Node PTY sidecar (node-pty) is gone: on Linux and macOS every terminal runs on the Rust PTY host
+  each release ships, the one-line installer no longer installs Node, and remote PC bundles no longer
+  carry Node. Where the host cannot run, panes are mirrored and the server's log says why and how to
+  get one (`bun scripts/pty-sidecar.ts install`, or `cargo build` in a checkout).
+  ([#4826](https://github.com/devswha/ovis/pull/4826))
+
+### Fixed
+- The account sidebar no longer tries to connect to PCs that were listed but never joined
+  the account. Their first Add requests are still shown separately.
+  ([#4797](https://github.com/devswha/ovis/pull/4797))
+- Signing out of your account now wins over account requests and sign-ins still on their way: a
+  reply, a refreshed token or a sign-in that finishes after the sign-out no longer brings the
+  signed-out session back, and a session issued after it is ended at the account service.
+  ([#4857](https://github.com/devswha/ovis/pull/4857))
+- Settings → Agents now explains when Codex or Claude Code is not installed on this PC,
+  while keeping their launch defaults available.
+  ([#4835](https://github.com/devswha/ovis/pull/4835))
+- On Linux, a pi, OmO or Claude Code started from Ovis keeps its ovis-agent tool and launch extension
+  when the server restarts.
+  ([#4865](https://github.com/devswha/ovis/pull/4865) by @ricardofelixb)
+- Chat comes back to a reading place on a command's result row even when the transcript loads
+  before the page has connected, instead of jumping to the end.
+  ([#4830](https://github.com/devswha/ovis/pull/4830))
+- Chat refreshes Claude Code's approval card after a terminal resize before accepting an answer.
+  ([#4503](https://github.com/devswha/ovis/pull/4503) by @knightnemo)
+- Chat no longer types a message into a dialog Claude Code draws in its input box's place that Ovis
+  could not read from the screen (such as `/model`'s list or `/add-dir`'s confirmation): Claude's
+  own record of what it waits on now refuses the send, and the message waits until the dialog is closed.
+  ([#4844](https://github.com/devswha/ovis/pull/4844))
+- A Chat send to Claude Code is no longer refused when Claude's input box holds only the chat's own
+  long message, folded as "[Pasted text #N +M lines]", that Claude put back after the turn was
+  stopped. Ovis clears it and sends only when Claude's own prompt history shows it is that message.
+  ([#4856](https://github.com/devswha/ovis/pull/4856))
+- List a wrapped Claude's session history from its own store without offering to start those
+  sessions outside the wrapper.
+  ([#4796](https://github.com/devswha/ovis/pull/4796))
+- A chat message to an idle Codex that Ovis started on herdr-core now goes to that Codex's own server as a new turn
+  instead of being typed into its terminal. Text typed in Codex's input box stays there and no longer blocks the
+  message. Shell commands, slash commands, mentions, `$skills` and pasted pictures are still typed, and so is
+  everything when the server cannot take it.
+  ([#4855](https://github.com/devswha/ovis/pull/4855))
+- A Codex that Ovis starts on herdr-core now opens in Chat again, even for a one-line exchange and after a
+  server restart. Ovis asks that Codex's own server which conversation it holds for the pane instead of matching
+  the screen against every conversation in the folder. After `/new` or a resume, while that server holds more than
+  one conversation, the screen picks among those only, and the pane falls back to the terminal when it cannot tell.
+  ([#4852](https://github.com/devswha/ovis/pull/4852))
+- Codex question cards check that the question is still open before pasting into its notes
+  editor. They no longer press Enter if a regular or queued question closes or the visible
+  answer changes before submission.
+  ([#4839](https://github.com/devswha/ovis/pull/4839))
+- Codex `/resume` shows saved conversation titles and falls back to the first message when no
+  title is available.
+  ([#4837](https://github.com/devswha/ovis/pull/4837))
+- Codex messages sent with **Send now** through the terminal stay in Chat with a warning when
+  delivery cannot be confirmed, instead of disappearing as sent.
+  ([#4838](https://github.com/devswha/ovis/pull/4838))
+- Pressing Send now on a second queued message in a Codex app-server pane while an earlier Send now
+  is restarting the turn now keeps waiting for the restarted turn before draining later queued
+  messages.
+  ([#4859](https://github.com/devswha/ovis/pull/4859))
+- Unconfirmed pending sends (`uncertain`) now keep their committed turn gate across native
+  transcript confirmation or dismissal and block new queued sends from typing at once behind an
+  uncertain message.
+  ([#4859](https://github.com/devswha/ovis/pull/4859))
+- The PC's own confirm page (`ovis confirm`) reads again when one look at the system's connection
+  list misses this PC's own user, instead of refusing them with "Open this page as this PC's own
+  user." while other connections open and close.
+  ([#4867](https://github.com/devswha/ovis/pull/4867))
+- Linux Copilot panes with a supported UI server show when the session is working, even when
+  the terminal footer looks idle. Reading activity does not mark a turn finished.
+  ([#4247](https://github.com/devswha/ovis/pull/4247) by @YuuuXie)
+- The desktop app on the beta channel updates to a release that is newer than the last beta (on a
+  release day, before the next beta is made) instead of staying on the older beta.
+  ([#4881](https://github.com/devswha/ovis/pull/4881))
+- On a phone, Settings > Devices and PCs no longer splits this device's status into one-letter
+  columns ("Connecte/d") beside Use the relay: the row's buttons move below its name instead.
+  ([#4820](https://github.com/devswha/ovis/pull/4820))
+- Download in the file viewer saves to Downloads on Android 10 and newer and opens a chooser on
+  Android 8 and 9. In the iOS app and a home-screen web app it opens the share sheet when
+  available and otherwise uses a download link. When saving in the app or sharing, files over
+  20 MB must be downloaded on the PC instead. An Android app too old to save files says to update
+  it.
+  ([#4073](https://github.com/devswha/ovis/pull/4073) by @mdobro)
+- Grok chat on herdr-core (Linux) now binds the active session via `<GROK_HOME>/active_sessions.json`
+  when no Herdr session report is present, still confirmed by the process's strictly newest held
+  `events.jsonl`, and resolves the native Grok binary behind an npm `node`/`bun` launcher.
+  ([#4809](https://github.com/devswha/ovis/pull/4809) by @jimbb)
+- A Grok pane restarted on the same session no longer counts the background tasks its old
+  process left running, so its turn is not held as waiting on them.
+  ([#4879](https://github.com/devswha/ovis/pull/4879))
+- On herdr-core, a terminal opens at its newest rows even when the PC is busy: the server now waits
+  for the end of herdr-core's history replay instead of guessing it from a 15 ms pause.
+  ([#4876](https://github.com/devswha/ovis/pull/4876))
+- Inbox rows skipped behind slow conversation reads keep their retries, and reopening the inbox
+  asks again for rows that still could not be read.
+  ([#4836](https://github.com/devswha/ovis/pull/4836))
+- Tapping an alert in the iPhone app opens the pane it is about on the PC that sent it, as on
+  Android: the open page selects the pane without reloading, and an alert for another saved PC
+  opens that PC at the pane, even when the tap is what launched the app.
+  ([#4873](https://github.com/devswha/ovis/pull/4873) by @jimbb)
+- Kiro CLI V3 tool approvals (including Kiro 3.6's Allow once / Deny once / rule-creation / Approve for me options and Kiro 2.32's Allow / Always allow / Deny / Always deny options) are answered from a Chat approval card backed by Kiro's V3 session record instead of the fallback card's bare arrow-key buttons.
+  ([#3993](https://github.com/devswha/ovis/pull/3993) by @jimbb)
+- The `ovis` command that install.sh writes now runs every command but `start` and `stop` from the
+  release Settings → Updates installed, so `ovis status` and `ovis --help` name the version that
+  runs instead of the one herdr's plugin checkout was first installed at.
+  ([#4813](https://github.com/devswha/ovis/pull/4813))
+- An omp 19 pane started from Ovis again answers its shell approvals from the chat card and shows
+  its exact context: the extension Ovis adds to an omp launch was only loaded for omp 18.
+  ([#4868](https://github.com/devswha/ovis/pull/4868))
+- omp 19's Ask form (one HTML form per question set) shows as a card again instead of a terminal
+  mirror with Enter and Esc: each field is answered in turn (choices, checkboxes, dropdowns and
+  typed answers), with the form's fields as steps and a review before Submit.
+  ([#4502](https://github.com/devswha/ovis/pull/4502) by @tung-dnt)
+- On a phone, where omp's form box scrolls, a choice whose options run past the box no longer shows
+  as a card with only the options on screen: a radio group is filled in from the agent's form, and
+  otherwise the card says more options are listed in the terminal.
+  ([#4502](https://github.com/devswha/ovis/pull/4502) by @tung-dnt)
+- On a phone, a question's context is no longer squeezed to a line when its options are long: it
+  keeps its own height, up to ten lines, and the card scrolls as a whole.
+  ([#4502](https://github.com/devswha/ovis/pull/4502) by @tung-dnt)
+- A question's card may take up to 80% of the screen (approvals and plans keep 60%), so a
+  question with long options scrolls less or not at all.
+  ([#4502](https://github.com/devswha/ovis/pull/4502) by @tung-dnt)
+- Signed in to another Ovis account than the one this PC is in, the relay tab now says so above the
+  sign-in buttons, and names the way (GitHub, Google or Apple) that leads to the PC's account when
+  the PC knows it, instead of showing the same buttons again with no word on why.
+  ([#4882](https://github.com/devswha/ovis/pull/4882))
+- Pending device join requests are checked right away when this PC's window reconnects or
+  becomes visible again.
+  ([#4834](https://github.com/devswha/ovis/pull/4834))
+- Two devices or programs saving shared preferences at the same moment no longer silently undo each
+  other's pins, muted panes or other list settings: each save names the revision it read, a stale
+  one is refused, and the browser re-applies only its own change on top of the newer one.
+  ([#4858](https://github.com/devswha/ovis/pull/4858))
+- `ovis approve` no longer says a device is let in or approved when this PC keeps its key out (an
+  account hold or removal, the account's freeze, a pairing time it cannot trust, a PC that cannot
+  trust its account state); it says why, and the refused device is told the reason too.
+  ([#4877](https://github.com/devswha/ovis/pull/4877))
+- A device already holding its four sessions on a PC can always replace them, even while another
+  device keeps unused racing connections open on that PC.
+  ([#4850](https://github.com/devswha/ovis/pull/4850))
+- The phone apps no longer fail a direct connection to a PC because a socket from an earlier
+  attempt was still closing: the next one waits for its place instead of being refused.
+  ([#4850](https://github.com/devswha/ovis/pull/4850))
+- A window that shows again (a phone app brought back, a restored window) reads at once what it
+  stopped reading while hidden, instead of at the next poll: an add of this PC by the account's
+  list, a removed Tailscale device asking back in, this PC's account enrollment and sign-in in
+  Settings, the list status, side conversations and the browser tab pictures. The add and the
+  Tailscale device are also read again when this PC's window reconnects.
+  ([#4874](https://github.com/devswha/ovis/pull/4874))
+- `ovis-server <entry> -h` or `--help` prints the usage instead of running the entry: `ovis-server serve
+  --help` started a server. `serve` now refuses any argument it does not take.
+  ([#4871](https://github.com/devswha/ovis/pull/4871) by @jiaoningbo)
+- Terminal selection and copy keep the next row separate when an erase-above command clears the
+  cursor's entire row.
+  ([#4828](https://github.com/devswha/ovis/pull/4828) by @iyuzhang)
+- Terminal panes and folded rows no longer draw missing-glyph boxes or diacritic marks for Kitty
+  graphics Unicode placeholders (`U+10EEEE`), keeping transparent inline images clean while
+  preserving column alignment, cell backgrounds and selection.
+  ([#4878](https://github.com/devswha/ovis/pull/4878) by @imurfutur3)
+- Settings → Shortcuts can turn off Hold message in chat and the dictation hold shortcut
+  without disabling the microphone button or changing the terminal's Alt+Enter.
+  ([#4793](https://github.com/devswha/ovis/pull/4793))
+- Ovis on Windows can add a Linux or macOS PC to your account over SSH (Add PC over SSH with "Add it
+  to my account"), which it refused before. It needs OpenSSH 9.4 or newer for the ssh Ovis uses on
+  Windows (Git for Windows' today), and says so when it is older.
+  ([#4818](https://github.com/devswha/ovis/pull/4818))
+- On a Windows PC running matching herdr 0.9.3 or 0.9.5 CLI and server versions with protocol 22,
+  the terminal can fit the browser instead of clipping the console at its original width. Watching
+  does not resize it, and taking control from another viewer still requires an explicit takeover.
+  Windows installations without a verified control stream keep their fixed mirror.
+  ([#4138](https://github.com/devswha/ovis/pull/4138) by @YuuuXie)
+- Add PC over SSH with "Add it to my account" no longer offers "Continue in background" while it
+  updates that PC's Ovis first: the add runs from the dialog once the update connects, so closing it
+  there left a plain SSH PC that was never added. The dialog now asks to stay open until the PC
+  connects.
+  ([#4883](https://github.com/devswha/ovis/pull/4883))
+
+### Maintenance
+- The tests' own herdr session no longer runs the herdr plugins you installed: an installed Ovis
+  plugin's startup hook used to start your own Ovis from inside the test session. The test herdr
+  now reads a config folder of its own, at the same socket.
+  ([#4817](https://github.com/devswha/ovis/pull/4817))
+
+## [0.5.11] - 2026-11-26
+
+### Added
+- `curl -fsSL https://ovis.sh/install.sh | sh -s -- --add --account <id>` (or
+  `OVIS_ADD_ACCOUNT=<id>`) adds a new server to your Ovis account with no terminal, as a script or a
+  coding agent runs it: the installer runs `ovis add --account <id>` and exits non-zero when the PC
+  was not added.
+  ([#4520](https://github.com/devswha/ovis/pull/4520))
+- `curl -fsSL https://ovis.sh/install.sh | sh -s -- --join-file <file> --account <id>` (or the line in
+  `OVIS_JOIN`) joins a new PC to your Ovis account with an invite a device of it made, with no sign-in
+  on the PC: once Ovis runs, the installer runs `ovis join` with the line in its environment, never on
+  a command line, and exits non-zero unless the PC joined, saying why in one line. Without `--account`
+  it runs the join at a terminal, which asks whether the invite's account is yours, and where nobody
+  can answer it refuses before installing anything. `--help` lists
+  the installer's options.
+  ([#4520](https://github.com/devswha/ovis/pull/4520))
+- `& ([scriptblock]::Create((irm https://ovis.sh/install.ps1))) -Add -Account <id>` (or
+  `OVIS_ADD_ACCOUNT=<id>` before `irm https://ovis.sh/install.ps1 | iex`) adds a Windows PC to your
+  Ovis account with no terminal, as a script or a coding agent runs it: the installer runs
+  `ovis add --account <id>` and fails when the PC was not added. `-Add` alone runs `ovis add` at a
+  terminal.
+  ([#4565](https://github.com/devswha/ovis/pull/4565))
+- `& ([scriptblock]::Create((irm https://ovis.sh/install.ps1))) -JoinFile <file> -Account <id>` (or
+  the line in `OVIS_JOIN`) joins a Windows PC to your Ovis account with an invite a device of it made,
+  with no sign-in on the PC: once Ovis runs, the installer runs `ovis join` with the line in its
+  environment, never on a command line, and fails unless the PC joined, saying why in one line.
+  Without `-Account` it runs the join at a terminal, which asks whether the invite's account is yours,
+  and where nobody can answer it refuses before installing anything.
+  `-Help` lists the installer's options.
+  ([#4565](https://github.com/devswha/ovis/pull/4565))
+
+### Changed
+- The one-line installer now ends with Ovis running on a PC where herdr was not running (just
+  installed, or stopped): it starts herdr's server headless, and the app with it, and sets up what
+  starts herdr again: on a Linux PC used without a desktop the user service `ovis-herdr`, only where
+  lingering is on or can be turned on without a password, so herdr starts at boot and keeps running
+  after a logout; on a Mac the Mac app's `sh.ovis.herdr-server` LaunchAgent. On a Linux desktop
+  (its session, a display manager or a graphical session), without lingering, or with `--no-service`
+  (`OVIS_NO_SERVICE=1`) it starts herdr once and sets up nothing, and it removes a service an earlier
+  run set up where none is wanted now. The service never stops herdr, a herdr that already runs is left as it
+  is, and the guide's Uninstall removes the service. Its last lines say what runs, what starts it
+  again, `ovis status` to see it and `ovis stop` to stop it.
+  ([#4520](https://github.com/devswha/ovis/pull/4520))
+- The terminal no longer runs xterm.js: libghostty draws every pane and answers the program, and
+  Ovis's own input layer takes keys, IME, paste and the mouse. Typing, selection, links and
+  scrolling work as before.
+  ([#4778](https://github.com/devswha/ovis/pull/4778))
+- The Windows installer (`irm https://ovis.sh/install.ps1 | iex`) now ends with Ovis running on a PC
+  where herdr was not running: it starts herdr's server with no window, and the app with it, in your
+  signed-in desktop, also when it runs over SSH or from a coding agent's command, and sets herdr to
+  start at your sign-in, the same Startup entry (`Ovis`) the Ovis app for Windows sets. It needs no
+  administrator and sets up no Windows service. `-NoService` (`OVIS_NO_SERVICE=1`) starts herdr once
+  and sets up no sign-in start. Over SSH with nobody signed in at the PC it starts nothing unless
+  given `-Headless` (`OVIS_HEADLESS=1`), which starts herdr without a desktop. A herdr that already
+  runs is left as it is.
+  ([#4565](https://github.com/devswha/ovis/pull/4565))
+- For Codex panes opened by Ovis, chat reflects live model, reasoning effort and Plan mode
+  between turns, including after resuming a saved conversation. On a fresh thread, the Plan
+  icon can appear only once Codex writes its first session record.
+  ([#4789](https://github.com/devswha/ovis/pull/4789))
+
+### Removed
+- Ovis no longer ships xterm.js or its addons, and `localStorage["ovis:terminal-engine"]` no
+  longer brings the old terminal back.
+  ([#4781](https://github.com/devswha/ovis/pull/4781))
+
+### Fixed
+- Usage limits and other turn failures in Codex and Claude Code update the pane status and trigger
+  enabled error alerts sooner, without repeating the alert when the chat history catches up.
+  ([#4800](https://github.com/devswha/ovis/pull/4800))
+- On some Android phones (seen on a Galaxy Z Flip6 on Wi-Fi), My PCs said the phone was not
+  connected to the internet and refused to open a PC while the network worked, and an opened PC's
+  terminal could hold every key. A phone or browser that says it is offline is now checked against
+  the account service before a PC opens and on Try again, and a terminal takes keys again once its
+  PC answers.
+  ([#4810](https://github.com/devswha/ovis/pull/4810))
+- The Mac preview app no longer takes over a PC's released Ovis when it reaches that PC over SSH:
+  it used to find that Ovis, offer to update it to the newest release of its own channel and, in an
+  account add, take it into the preview's test account. It now leaves that Ovis alone, adds no PC
+  to its account over SSH and installs no Ovis on another PC.
+  ([#4802](https://github.com/devswha/ovis/pull/4802))
+- The desktop launcher no longer gives a stopped app's address to the terminal screen or
+  tries to approve a device after the desktop server stops listening.
+  ([#4801](https://github.com/devswha/ovis/pull/4801))
+
+## [0.5.10] - 2026-11-26
+
+### Added
+- On an account with a signed list, adding a PC from a device that is in the list signs the PC
+  into the list. The card **Add this PC to your account?** shows a six-digit number that the PC
+  shows too: confirm it at the PC, then press **Add**. A card asks for three numbers at most. A
+  PC whose QR code is scanned is added without a number, over the session the scan made, and its
+  pairing is spent only once this device's own copy of the list holds the PC. An account with no
+  list adds a PC as before.
+  ([#4642](https://github.com/devswha/ovis/pull/4642))
+- In Settings, a PC marked **Not in your account's list yet** offers **Add** with the same number
+  once the PC runs a build with lists, and says **Update Ovis on this PC** until then.
+  ([#4642](https://github.com/devswha/ovis/pull/4642))
+- On an account with a signed list, approving a new device from a device that is in the list also
+  signs the new device into the list, and the new device follows the list from the place it is
+  handed. When the PC let the device in and the list did not take it, a card says so with the
+  reason and **Try again**; while that is not known it says **Not known yet**. An account with no
+  list approves a device as before.
+  ([#4602](https://github.com/devswha/ovis/pull/4602))
+- On an account with a signed list, a device that is in the list shows and opens the account's PCs
+  by that list: My PCs, what opens by itself and the new-PC notice go by entries the device checked
+  itself, and the account service only says how to reach a PC. A PC the list does not hold stays
+  on the screen, marked **Not in your account's list yet**, and opens only on a tap. **I didn't
+  add this** and **Remove** put a PC out by an entry the device signs, and the notice says which
+  device added the PC. The app signs in to a PC that is pinned to the list with the key the list
+  holds for the device, and comes back by itself when a PC pins while it is open. An account with
+  no list works as before.
+  ([#4622](https://github.com/devswha/ovis/pull/4622))
+- A device and the PC it has open now compare their account's signed list and hand each other the
+  entries the other lacks: a removal reaches an open PC at once, and one the account service holds
+  back reaches a PC as soon as any device of the account opens it. Two different histories of the
+  list raise an alarm on both sides, shown on Manage account and My PCs with the way to fix it one
+  device or PC at a time.
+  ([#4654](https://github.com/devswha/ovis/pull/4654))
+- In the Mac app, on an account with a signed list, **Add PC → Ovis relay → Invite a PC** makes an
+  invite that adds one PC to the account with no sign-in on that PC: a line that works once and
+  ends within fifteen minutes. By default the PC that joins with it asks, and a device of the
+  account adds it at one press on the card **Add this PC to your account? (joined with your
+  invite)**, offered only where the PC's post carries the line's own signature for that PC (a PC
+  and an account service that carry it); otherwise that PC is added with the number, like any PC
+  that asks. With **Let the PC join by itself** on, the PC joins with nobody asked, for a PC an
+  agent sets up. Open invites show the minutes left and **Revoke**; ended ones say **Expired**,
+  **Used**, **Revoked** or **Ended**.
+  ([#4648](https://github.com/devswha/ovis/pull/4648))
+- A new device that joins its account through a PC that lets devices in by the account's signed
+  list is let in by an entry of that list: it brings its card with the join, is handed its place
+  in the list, and opens the PC with the key the list holds for it. Its person presses **The
+  numbers match** on it, also where the PC takes the number on its own screen. When the list does
+  not take it, the screen says why (sign in again on this device, ask again, update Ovis on the
+  PC).
+  ([#4635](https://github.com/devswha/ovis/pull/4635))
+- On such a PC, the card on which a device of your account approves the new device holds
+  **Approve** until the new device says that the numbers match, and says what to press there.
+  An approval sends nothing more for a device that another device removed from the list while it
+  was under way.
+  ([#4635](https://github.com/devswha/ovis/pull/4635))
+- An account that was in use moves onto its signed list by itself once the account service opens
+  the move for it: the first device carries the account's other devices and its PCs in, after
+  every PC it knows has let them in for a day, and each other device joins only when its own PCs
+  know who started the list. Afterwards every device says once who made the list and what it
+  brought in, with Not me on each device and PC; a device that did not join says why. Until the
+  service opens it for an account, nothing changes for anybody.
+  ([#4652](https://github.com/devswha/ovis/pull/4652))
+- A PC in an account that was in use before the account had a signed list follows that list once a
+  device it has let in through the account for a day names it in its own session, and only when it
+  knows the device that started the list too; it tells a device of its account whom it lets in and
+  for how long, so the first device carries only what every PC it knows lets in. The account
+  service's switch for moving accounts stays closed, so no account moves yet.
+  ([#4650](https://github.com/devswha/ovis/pull/4650))
+- On a PC that follows its account's list, a device that hands its place to its account key keeps
+  its row, a removal made at the PC follows the device to its new key, and a PC carried in with no
+  key gets its keys from a device that asks for its card in its session, or by `ovis add` at the PC.
+  ([#4650](https://github.com/devswha/ovis/pull/4650))
+- A PC that a person added to its account's signed list can let a new device into the list itself:
+  the Allow in the PC's own window, and the digits typed at `ovis approve`, sign the device's entry
+  with the PC's own key. The account service places it only while a sign-in of the account has
+  claimed that device's key, so the PC alone lets in nobody. A PC that follows no list works as
+  before. On a pinned PC, a join that brings no card makes a pairing that opens the PC only once
+  the list holds its key. A PC whose Ovis is older than what a device wrote into
+  the list lets nobody new in itself and says that it needs an update; a device of the account
+  can still allow the newcomer.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- On a PC pinned to its account's list, a device of the list that may add devices to it (it
+  drives, with full power) sees the joins that wait at that PC, is told of them as they come and
+  confirm, and allows one from its own app.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- A device a member allowed on a PC that follows no list is told its place in the account's signed
+  list through that PC's introduction.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- On a PC pinned to its account's list, another PC of the account keeps watching for as long as
+  the list holds it, and is put out when the list removes it.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- A PC that signed a device's entry and got no clear answer from the account service keeps that
+  signed entry and sends the same one again, also after a restart, instead of signing another at
+  the same place. A gateway error is no longer taken for a refusal: the PC reads the list first.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- On a PC pinned to its account's list, a device's approval of a join from afar is refused until
+  the new device has confirmed its digits (`409 not_confirmed`), and the join keeps waiting.
+  ([#4625](https://github.com/devswha/ovis/pull/4625))
+- While `ovis add` adds a PC to an account that keeps a signed list, the PC's own Ovis window shows the
+  six-digit number too, with **The numbers match** and **Cancel**: the yes can be given there as well
+  as in the terminal.
+  ([#4644](https://github.com/devswha/ovis/pull/4644))
+- Settings → Devices and PCs says why this PC lets no device of your account's list in, or no new
+  one, when it does not: in its own words, as `ovis status --json` says it.
+  ([#4644](https://github.com/devswha/ovis/pull/4644))
+- A PC is added to an account that keeps a signed list by that list alone. `ovis add` shows a
+  six-digit number that the device adding the PC shows too; the PC joins only after you say at the
+  PC that they are the same (`yes` in the terminal, or `ovis add --confirm <number>` where nobody
+  can type) and press **Add** on the device. `ovis join` joins such an account with an invite's
+  line, which never leaves the command. A PC the list removed comes back only as a new PC, which
+  `ovis add` offers in one confirmed step.
+  ([#4630](https://github.com/devswha/ovis/pull/4630))
+- A PC can be pinned to its account's signed list. A pinned PC lets its account's devices in only by
+  entries that members signed and that it checked itself: the account service can no longer add a
+  device to it, take it out of its account or shut out a device it holds, and a device or PC the
+  list removed does not come back. It keeps letting in the devices it holds while the account
+  service is away. No screen pins a PC yet: a person at the PC names the list at
+  `POST /api/account/list/pin`, and the PC pins it once that list holds an entry for the PC's own
+  key. A PC that is not pinned works as before.
+  ([#4607](https://github.com/devswha/ovis/pull/4607))
+- `ovis status --json` says of a pinned PC which list it follows, where it stands in it and, when
+  it lets no device of its account in, why and what to do (`list`); and of a PC that cannot read
+  its own account state, what it could not read (`problem`).
+  ([#4607](https://github.com/devswha/ovis/pull/4607))
+- Before a PC joins a signed list, stop every older Ovis that runs on it: one started later
+  refuses the PC's account file, but one that was already running can write its old copy of that
+  file over the PC's place in the list.
+  ([#4607](https://github.com/devswha/ovis/pull/4607))
+- A PC in an account that has a signed list of its devices and PCs now reads that list and checks
+  every entry itself, beside the snapshot it lets devices in by. It lets nobody in and puts nobody out
+  by the list yet: it only writes to its log where the two would decide differently, so the list is
+  checked on real accounts before PCs decide by it. The PC keeps its own two keys for the list in
+  `account-list-keys.json`, and its own window reads how it follows the list at
+  `GET /api/account/list`.
+  ([#4594](https://github.com/devswha/ovis/pull/4594))
+- For an account with a signed device list, Manage account lists the account's devices from that
+  list, and Remove takes a device out for good, with what came in through it where you tick it. A
+  notice says when another device let a new one in, and its Not me removes that device. Signing out
+  or leaving takes this device out of the list first, Sign out every device takes the others out,
+  and a device another one removed forgets its account key.
+  ([#4637](https://github.com/devswha/ovis/pull/4637))
+- A PC in an account records how long it has let each of the account's keys in
+  (`account-witness.json` in the state folder). Nothing decides by it yet: moving an account onto
+  its signed list will count a key only where a PC has let it in for a day.
+  ([#4606](https://github.com/devswha/ovis/pull/4606))
+- Settings → Agents → Let agents call other agents lets an agent Ovis starts on this PC start
+  and task the agents it may call. A person's Stop on a called agent's chat holds it against new
+  work from its caller until Hand back, the sidebar marks it Stopped, and the caller's menu stops
+  every agent it called at once.
+  ([#4624](https://github.com/devswha/ovis/pull/4624))
+- ACP child agents appear under their parent in the sidebar. Read their conversation, review
+  tool edits and send follow-ups in Chat without typing into the keeper terminal.
+  ([#4585](https://github.com/devswha/ovis/pull/4585))
+- `ovis agent` works in a pane started outside Ovis (`hc run omo`, for one) on Linux: the first call
+  asks you on a card to allow that pane, and Settings → Agents lists the panes you allowed, each
+  with Remove. Ovis checks with the kernel and herdr-core that the call really comes from that
+  pane. The grant ends when the pane closes.
+  ([#4640](https://github.com/devswha/ovis/pull/4640))
+- An agent that asks another one through Ovis can now start Antigravity (agy) as the helper too, in
+  agy's default mode (see the delegated agents line under Changed). Its built-in web search runs
+  without asking, and Settings says so.
+  ([#4643](https://github.com/devswha/ovis/pull/4643))
+- When the phone app carries its own copy of Ovis, a PC that no longer supports that copy shows
+  "Update the app" with a button to the app's store page; the app's other PCs still open.
+  ([#4557](https://github.com/devswha/ovis/pull/4557))
+- `ovis approve` also lets a PC without a screen approve a second device's account join: it asks for
+  all six digits the new device shows, and one wrong entry ends that join.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- An agent that asks another one through Ovis can now start Claude Code (through
+  `claude-agent-acp`) as the helper, in Claude's default (Manual) mode with your own settings;
+  Ovis refuses its automatic and full-access modes (see the delegated agents line under Changed).
+  ([#4623](https://github.com/devswha/ovis/pull/4623))
+- The Chat's model pill shows a small plan icon while Claude Code is in plan mode, read from its
+  transcript and, in a Claude Ovis started, from its hooks. Every other mode shows nothing.
+  Where a phone's row is short, the plan chip's step gives way to the icon.
+  Switching modes is still done in Claude's terminal (Shift+Tab).
+  ([#4666](https://github.com/devswha/ovis/pull/4666))
+- An agent that asks another one through Ovis can now start Codex (through `codex-acp`) or the
+  Copilot CLI as the helper, each in its default mode with your own settings; Ovis refuses their
+  full-access modes and Copilot's allow-all (see the delegated agents line under Changed).
+  ([#4631](https://github.com/devswha/ovis/pull/4631))
+- An agent can answer its child's clarification questions. If it passes or does not answer within
+  30 seconds, the question goes to a person in Ovis. Only people can answer permission requests.
+  ([#4721](https://github.com/devswha/ovis/pull/4721))
+- Delegated sessions report the harness version checked at launch, including on repeated starts
+  with the same key.
+  ([#4721](https://github.com/devswha/ovis/pull/4721))
+- The desktop app's Settings → About shows the app's version with Check for updates: it checks
+  now, shows the download's progress, and offers Restart to Update once the update is ready.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The desktop app can put the `ovis` command in your terminal: **Settings → About → Terminal
+  command → Add the command** links it in `~/.local/bin` on a Mac and Linux (on a Mac also adding
+  `~/.local/bin` to the shell profile's PATH once, when it is missing) and puts its folder on the
+  user's Path on Windows, with no administrator step. `ovis login`, `ovis status` and `ovis approve`
+  then work on the app's own Ovis. An `ovis` another install put there is left as it is.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The iPhone app adds a PC over SSH, as the Android app does: type user@host on the SSH tab, sign in with the
+  phone's own key (or a password once, which registers that key), confirm the PC's host key, and Ovis
+  there opens with no relay and no account. Manage, Set up again, Forget host key and Remove work the same.
+  A pasted private key must be ed25519 or ECDSA on the iPhone.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Coding agents started by Ovis on this PC can inspect local sessions and, when enabled, ask a
+  local ACP child to do a task. Permission requests still go to people.
+  ([#4603](https://github.com/devswha/ovis/pull/4603))
+- OmO and pi sessions that Ovis starts get the `ovis-agent` tool too, the way Claude Code, Codex
+  and Copilot do: an extension added to that launch only registers it, and nothing in their own
+  settings changes.
+  ([#4628](https://github.com/devswha/ovis/pull/4628))
+- omp started from Ovis asks its shell command approvals through Ovis's card as well: Approve or
+  Deny on the card answers the very request it shows, with the whole command, while omp's own
+  approval dialog stays in the terminal. A multi-line or long command omp shortens in its dialog
+  now gets a real approval card instead of the generic "Waiting for input" one.
+  ([#4551](https://github.com/devswha/ovis/pull/4551))
+- OpenCode 2's permission requests get their own card: the whole shell command as it will run (with its
+  `&&`, redirections and heredocs), the file edit with its patch, the URL or the MCP tool with its input, answered Allow once, Always allow or Deny through OpenCode's
+  background service. The card closes when the terminal answers first; an OpenCode whose service is not
+  reachable keeps the generic card.
+  ([#4515](https://github.com/devswha/ovis/pull/4515))
+- **Manage account** shows the start of the account's ID, as `ovis status` does, for
+  `ovis add --account`.
+  ([#4514](https://github.com/devswha/ovis/pull/4514))
+- `ovis join` adds a PC to your Ovis account with a single-use invite that a device signed in to
+  the account made, with no sign-in on the PC: `ovis join --invite-file <path>` (or `ovis join -`
+  on standard input, or `OVIS_INVITE`). It names the account the invite is for and asks you to type
+  `yes`, or checks it against `--account <id>` where nobody can type (a script, a coding agent).
+  The invite never leaves the PC: it proves it holds it with a signature.
+  A plain invite then waits up to 10 minutes for **Add** on a device of the account, as `ovis add`
+  does; an auto invite adds the PC at once. Stopped or not added, it tries to take the PC off the
+  account's list again, and says what to do when it could not. `--json` prints one object at the
+  end with a named error; most errors have an exit code of their own (`stopped` and `not_added`
+  share 1).
+  ([#4549](https://github.com/devswha/ovis/pull/4549))
+- `ovis status --json` prints what an agent reads: the version, whether Ovis runs, this PC's ID,
+  the relay (on, connected), the account it is in and whether it waits for **Add**.
+  ([#4549](https://github.com/devswha/ovis/pull/4549))
+- In the phone apps (Android and iPhone), a PC that runs Tailscale SSH is added with no key: choose Tailscale SSH
+  on the SSH screen, open the check link if Tailscale asks, and the phone goes on by itself.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Once one PC is added over SSH, the phone apps list the other PCs it knows (its ssh config's hosts, its Tailscale
+  login's PCs, the PCs it added), each added in one tap.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- pi and OmO started from Ovis ask their shell command approvals through Ovis's card: Allow once
+  or Deny on the card answers the very request it shows, while the agent's own dialog stays in the
+  terminal. pi, which runs every command without asking, now asks first when Ovis starts it.
+  ([#4536](https://github.com/devswha/ovis/pull/4536))
+- In the phone app, a PC in Your PCs that is saved by several ways has an arrow beside its row
+  that lists the other ways, each with the whole address it opens; a tap on the row itself still
+  opens the PC by the relay.
+  ([#4543](https://github.com/devswha/ovis/pull/4543))
+- Settings → Memory keeps notes for your agents on this PC, for your account, a project or this PC
+  alone: add, edit and remove them, and confirm or discard the ones waiting in its inbox. A note
+  that looks like a secret is refused. Only Ovis's own screens confirm a note, though a program of
+  the same user holding this PC's access token could do so too. Agents are not given the notes yet.
+  ([#4539](https://github.com/devswha/ovis/pull/4539))
+- Manage account has **Sign out every device**: after one confirm, every browser and app signed in to the
+  account has to sign in again, this one included. PCs stay in the account, and devices paired with a PC
+  still open it: the confirm says to cut off a lost device with Disconnect. A sign-in older than ten minutes
+  is refreshed first (in place in the phone app, by a new sign-in in a browser), then the sign-out goes on.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- ovis.sh shows the version and date of the release its download buttons give, with a
+  "What's new" link to that release's notes, in every language of the home page.
+  ([#4426](https://github.com/devswha/ovis/pull/4426))
+- Add PC over SSH puts the other PC in your account's signed list when your account keeps one: this
+  PC signs the entry that adds it and hands the list over the SSH connection, and that PC follows
+  the list from its first moment. No number to compare; an account without a list adds as before.
+  ([#4645](https://github.com/devswha/ovis/pull/4645))
+- Add PC over SSH can also add that PC to your account, from this PC's own window when it is signed
+  in to the account this PC is in: SSH keys only, the host key known or confirmed, and only that
+  PC's own Ovis, which then takes the admission itself (Linux and macOS).
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Dragging a one-pane tab from the tab strip onto another workspace row in the sidebar (on the same
+  PC) outlines the target row and moves the tab to that workspace on drop (#4458).
+  ([#4475](https://github.com/devswha/ovis/pull/4475))
+
+### Changed
+- A PC that follows its account's signed list now answers a device's own request for its entries over the
+  session, where the two hold different entries at one place or the device looks for where their histories
+  part, so two versions of the list raise the alarm on the device as well as on the PC. It asks a device for
+  entries from the last entry a member signed in its copy, so an entry no member signed cannot keep a removal
+  from it.
+  ([#4651](https://github.com/devswha/ovis/pull/4651))
+- Add a connection has no separate Phones and devices tab any more: the Ovis relay and Tailscale tabs
+  end in the QR code a phone scans to connect that same way, under one line, "Scan it with the Ovis
+  app on your phone". Tailscale shows this PC's Tailscale address with its pairing code (or the one
+  step that gives it one).
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On a PC already in an Ovis account, the Ovis relay tab now shows a QR code too: it opens this PC
+  in the Ovis app (or at app.ovis.sh), signs in to that account with the same provider, and asks to
+  join the PC as any new device of the account does. It carries no code, key or token.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The Android app carries the hosted shell (Connect a PC, My PCs and every relay PC's page) and
+  serves it from the app at `https://app.ovis.sh` itself, with no network: My PCs opens at once
+  offline, with no wait for the hosted screen, and an update keeps the sign-in, keys and pairings
+  stored there. A worker the network's copy left behind is cleared on the first start, before any
+  page of it runs.
+  ([#4558](https://github.com/devswha/ovis/pull/4558))
+- The phone app's own copy of Ovis registers no service worker, removes the ones a hosted copy left
+  on the phone once, and never reloads to fetch a newer copy. Browsers and the hosted app are unchanged.
+  ([#4557](https://github.com/devswha/ovis/pull/4557))
+- The phone apps open the hosted Connect a PC screen when no PC is to open: on a first launch,
+  after Change PC, and from a PC's Connect a PC, which keeps that PC to go back to. A saved PC
+  still opens directly. Picking a PC of the account there makes the hosted app the PC the app
+  opens next time.
+  ([#4490](https://github.com/devswha/ovis/pull/4490))
+- When that screen cannot load (no network, or no answer within about 8 seconds), the app's own
+  Connect a PC page comes up instead, with one line saying so and Try again. Tailscale, SSH and
+  address PCs open from it as before.
+  ([#4490](https://github.com/devswha/ovis/pull/4490))
+- Typing `demo` into the hosted screen's address field opens the demo the app carries.
+  ([#4490](https://github.com/devswha/ovis/pull/4490))
+- The phone apps' own page now holds only what the app alone does, in the hosted Connect a PC
+  screen's look, light or dark as the phone is. With no internet it says so, with Try again, an
+  address field, QR, SSH and every PC the phone saved in one column; SSH setup and an SSH PC's
+  Manage open there from the hosted screen. A build whose first screen is the app's own page
+  (`OVIS_APP_HOME=bundled`) keeps its three tabs and sign-in, in the new look.
+  ([#4498](https://github.com/devswha/ovis/pull/4498))
+- The app's covers while a PC or the hosted screen opens, its SSH setup screen, the launch screen
+  on Android and the moment before a page paints take the same colours, so nothing flashes dark
+  before a light page.
+  ([#4498](https://github.com/devswha/ovis/pull/4498))
+- The app's pages name the PC's screen Settings → Devices and PCs → Add a connection, and a PC
+  at a Tailscale IP is listed by its whole address rather than "100".
+  ([#4498](https://github.com/devswha/ovis/pull/4498))
+- The approval card of Antigravity CLI and Hermes's classic CLI shows the shell command as the agent stored it
+  in its own database, letter for letter, instead of the lines its dialog wrapped on the screen, whenever that
+  dialog shows the whole command; the card still answers by keys, and only while the same request is on the screen.
+  ([#4569](https://github.com/devswha/ovis/pull/4569))
+- The approval card of gjc, Muse Code, Letta Code, Grok Build and GitHub Copilot CLI shows the shell command
+  as the agent wrote it in its own session record, letter for letter, instead of the rows its dialog wrapped on
+  the screen, wherever that dialog draws the whole command; the card still answers by keys, and only while the
+  same request is on the screen. A Letta dialog that clips its command gets no card: answer it in the terminal.
+  ([#4568](https://github.com/devswha/ovis/pull/4568))
+- A Claude Code that Ovis starts on Windows now sends its Bash approvals through its own hook too,
+  as on Linux and macOS, so a card shows the whole command. A Claude Code older than 2.1.286, or
+  one whose version Ovis cannot read, keeps answering its approvals with keys.
+  ([#4516](https://github.com/devswha/ovis/pull/4516))
+- Plain `ovis` at a terminal on Linux and macOS joins a running herdr-core session in the terminal
+  screen (`ovis --session NAME` selects another session). If no core answers, on Windows, or when the
+  command's input or output isn't a terminal (a script), it does exactly what `ovis status` does. It
+  never asks to start a core; `ovis tui` does.
+  ([#4579](https://github.com/devswha/ovis/pull/4579))
+- The terminal screen can create worktrees and delete linked checkouts through the local Ovis server.
+  ([#4579](https://github.com/devswha/ovis/pull/4579))
+- A beta build is made once a day, from the newest commit of `main` whose checks pass, instead of
+  after every such commit.
+  ([#4434](https://github.com/devswha/ovis/pull/4434))
+- Your own messages in Chat (sent, queued, and in the setup guide's preview) now sit on a card
+  tinted with the theme's accent and edged in it, so they stand out from the agent's long replies
+  and its tool and code cards (#4329).
+  ([#4474](https://github.com/devswha/ovis/pull/4474))
+- In a Claude Ovis started, a `/compact`, a `/clear` and a skill or custom command sent from Chat are marked done
+  as soon as Claude's own hooks say they ran (its PostCompact, SessionStart and UserPromptExpansion hooks), instead
+  of waiting for the transcript; a `/compact` that finishes after the next message was sent is still marked done.
+  ([#4661](https://github.com/devswha/ovis/pull/4661))
+- Claude Code's file writes and edits, web fetches and MCP tool calls in a Claude Ovis started are
+  approved through Claude's own permission hook, as its shell commands already were: the card
+  shows the file's path with the whole text written or the lines an edit takes out and puts in,
+  the address fetched, or the MCP tool's name and arguments, from Claude's request itself.
+  ([#4555](https://github.com/devswha/ovis/pull/4555))
+- A Claude Ovis started reads DONE as soon as Claude's Stop hook says its turn ended, before the
+  screen shows it; a prompt queued under the turn keeps it at work until its own turn ends.
+  ([#4555](https://github.com/devswha/ovis/pull/4555))
+- A Claude Code that Ovis starts on this PC sends its Bash approvals to Ovis through Claude Code's
+  own permission hook, over a socket only your account can open. When the terminal's Bash dialog
+  shows that very command, the approval card shows it whole, however the pane wraps it, and the
+  card's Yes or No goes to Claude as the hook's answer instead of keys. Everything else still
+  answers with keys, and the terminal's own dialog stays usable: the card's other options, an
+  alert's answer buttons, a command too long for the card or with characters it could not show as
+  they are, a Claude started outside Ovis, and Claude on Windows.
+  ([#4480](https://github.com/devswha/ovis/pull/4480))
+- A Codex started from Ovis on herdr-core runs on its own app server, with the real Codex screen
+  on it: its command approvals reach the card as data, showing the whole command as Codex runs it
+  and the folder it runs in, and whichever answers first, the card or the terminal, closes the
+  other. Codex starts as before, with its approvals read from the screen, on Windows, on another
+  machine of the core, on herdr, with a Codex version not checked yet or launch options Ovis does
+  not know, and when its server does not come up.
+  ([#4560](https://github.com/devswha/ovis/pull/4560))
+- In a Codex pane Ovis started, Chat now switches to Plan mode with `/plan` through Codex itself
+  instead of typing it, and offers `/plan` in the command list again.
+  ([#4674](https://github.com/devswha/ovis/pull/4674))
+- Picking an option on a Codex question card answers it through Codex's own server, with no keys, in a
+  Codex pane Ovis started on that server; a question answered from the terminal or another device is
+  not answered again.
+  ([#4667](https://github.com/devswha/ovis/pull/4667))
+- A Codex pane Ovis started on Codex's own server shows its context as the server reports it, without
+  waiting for the session file, and the model Codex moved a turn to when it reroutes one.
+  ([#4660](https://github.com/devswha/ovis/pull/4660))
+- My PCs rows no longer carry Forget, so long names keep the row to themselves and end in an
+  ellipsis. The ⋮ menu's Forget PCs shows Forget on each PC you can forget until Done, and
+  forgetting the PC in use asks once more. A PC you paired that is on now says On, and tapping
+  the PC in use goes back to it.
+  ([#4500](https://github.com/devswha/ovis/pull/4500))
+- Signed out, the Ovis relay tab says what an account gives and that Tailscale and SSH need no
+  sign-in. With Tailscale off on the phone, the Tailscale tab keeps its address field under Open
+  Tailscale, so a home network address can still be typed.
+  ([#4500](https://github.com/devswha/ovis/pull/4500))
+- Add a connection's SSH tab always ends in Portal's row: where Portal is not installed, too old or
+  has no access token, one line says so with a link to the guide. Its ssh config buttons leave out
+  git forges (github.com, gitlab.com, bitbucket.org, codeberg.org and hosts that go to them), and
+  Add by address says in one line where that PC shows its code.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Add a connection, the phone app's Connect a PC and app.ovis.sh have three tabs: Ovis relay,
+  Tailscale and SSH. Direct is gone with its same-Wi-Fi address line. SSH puts user@host first,
+  then Add by address, a text link to another PC's https address and its code, the ssh config and
+  saved PCs, the addresses the phone app saved before (Saved addresses, Connect and Forget), and
+  Portal as one row at the bottom where the PC has it. This PC's six-digit pairing code is under
+  Ovis relay, as Pair with a code.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Settings → Devices and PCs → Manage account now disconnects a lost phone or browser from every PC
+  of the account, removes an offline PC from the account whatever its age, and keeps Delete
+  account at the bottom.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Delegated agents start in their own default modes and use your usual settings. Any installed
+  version can be tried, and Ovis still blocks full-access starts and shows requests as one-time
+  approval cards.
+  ([#4721](https://github.com/devswha/ovis/pull/4721))
+- Agents can now call eligible agents on this PC by default. You can turn off individual agents
+  or switch back to look-only in Settings. Existing choices are kept.
+  ([#4672](https://github.com/devswha/ovis/pull/4672))
+- The sidebar adds the account's other PCs by itself, one at a time, in the hosted app and the
+  phone app too, with nothing to press. Where a PC of the relay is shows only as the dot beside
+  its name, its words a tooltip: a pulsing dot while it connects, a faded name with a grey dot
+  when it is off, and none once it is connected. The approval is asked on the account's devices,
+  not in the sidebar; a PC a member declined is not asked again until the account lists it anew,
+  and one that failed for a passing reason is tried once more when the window comes back.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC that admitted this one only to watch (another PC of the account joined through it) is
+  marked View only, and a device paired with it keeps its own link to it, where it can drive.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC of the relay that is off no longer shows Check again: the server keeps trying it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Change PC is gone from the sidebar and from Settings' list: the sidebar lists every PC. The
+  hosted app no longer lists a PC that is being added twice, as a group and as a link.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- With agent calls enabled, a verified local herdr-core pane can start another agent without a
+  separate confirmation. Permission requests from the child still go to a person.
+  ([#4679](https://github.com/devswha/ovis/pull/4679))
+- app.ovis.sh opens signed out on Connect a PC with the same three tabs as the phone apps and the
+  desktop's Add a connection, Ovis relay, Tailscale and SSH, instead of a sign-in first: the
+  sign-in is in the Ovis relay tab beside Pair with a code, and Tailscale and SSH each open a
+  PC's address. Start without signing in is gone; the PCs this browser paired are listed under the
+  tabs.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Usage no longer lists a Hub account that is turned off in the Hub as an account that could not
+  be reached; it is listed again once it is turned on.
+  ([#4481](https://github.com/devswha/ovis/pull/4481))
+- The iPhone and iPad app carries the hosted shell (Connect a PC, My PCs and every relay PC's page)
+  and serves it from the app, with no network: My PCs opens at once offline, and an update to those
+  screens comes with the app. Its pages moved to an address of the app's own, so after this update
+  the app asks you to sign in once more, and a PC paired without an account needs pairing again;
+  PCs opened at an address, over Tailscale or over SSH stay as they are.
+  ([#4563](https://github.com/devswha/ovis/pull/4563))
+- The composer's mic is off by default: turn it on in Settings → Chat → Microphone button. A device
+  that saved its settings before keeps the choice it saved.
+  ([#4545](https://github.com/devswha/ovis/pull/4545))
+- In the phone app, a PC saved by more than one way (the relay and its Tailscale address, say) is
+  one row in My PCs, tagged with each way. A row with the relay always opens by the relay. When
+  opening fails and the PC has another saved way, the error offers to open that address. In
+  Forget PCs each way is a line of its own: one this screen can forget has its own Forget, and a
+  PC of your account or one added over SSH says so instead. A PC saved before this update joins
+  its row the next time its page opens.
+  ([#4511](https://github.com/devswha/ovis/pull/4511))
+- In My PCs' Forget PCs, a PC that cannot be forgotten there says why in Forget's place: a PC of
+  your account, or a PC added over SSH. While the account cannot be read, no PC is called on or
+  off by the account's last word.
+  ([#4511](https://github.com/devswha/ovis/pull/4511))
+- A PC's address in My PCs is never cut off: it moves under the way tag when it does not fit. A PC
+  saved by several ways shows no address on a phone.
+  ([#4511](https://github.com/devswha/ovis/pull/4511))
+- In an OmO pane, Chat now sets `/efforts <level>` through OmO's own control socket instead of
+  typing it. A level OmO does not offer is typed as before, so OmO says why.
+  ([#4676](https://github.com/devswha/ovis/pull/4676))
+- On a desktop browser, My PCs and Add a PC stand side by side: the list on the left scrolls on
+  its own, and the Ovis relay, Tailscale and SSH tabs stay open on the right. Past eight PCs, My PCs
+  has a search by name and, on a desktop, All, On and Off chips. Pairing with a code is one small
+  line that opens its field, in the phone app beside Scan a QR code; a code that does not work stays
+  in the field to correct.
+  ([#4492](https://github.com/devswha/ovis/pull/4492))
+- In the phone app, opening a PC by its Tailscale, SSH or other address says it is opening, with
+  Cancel, and stays in view when you go on to Add PC; an open the app never answers ends after
+  25 seconds and says so. A failed open now explains why (off, out of reach, not Ovis, a Tailscale
+  address while Tailscale is off) instead of the app's raw error. A saved Tailscale PC tapped while
+  Tailscale is off offers Open Tailscale at once.
+  ([#4492](https://github.com/devswha/ovis/pull/4492))
+- Connect a PC on the hosted app is now one screen: My PCs lists every PC this phone can open, the
+  relay's and the ones saved by a Tailscale address or SSH, each with its way and whether it is on,
+  with Add PC at the bottom for the Ovis relay, Tailscale and SSH tabs. More → Connect a PC inside a
+  PC opens the same list, that PC marked In use now, and a PC is no longer labelled Needs approval.
+  ([#4487](https://github.com/devswha/ovis/pull/4487))
+- In an OpenCode 2 pane, Chat now runs `/compact` and OpenCode's own commands (`/init`, `/review`,
+  your custom commands) through OpenCode itself instead of typing them, so text left in OpenCode's
+  input box no longer gets mixed in. Other commands are typed as before.
+  ([#4670](https://github.com/devswha/ovis/pull/4670))
+- A watched OpenCode 2 pane whose service Ovis already follows now shows a permission card, and closes
+  it after an answer from the terminal, as soon as OpenCode announces it rather than on the next
+  half-second check.
+  ([#4658](https://github.com/devswha/ovis/pull/4658))
+- On OpenCode 2, a `/compact` sent from Chat is marked done when the compaction it started ends, instead of staying
+  "sent"; a compaction OpenCode starts by itself, or one that was already running, does not count, and one that fails
+  leaves it as it was.
+  ([#4668](https://github.com/devswha/ovis/pull/4668))
+- The `ovis` command speaks like the coding-agent CLIs: `ovis login` adds the PC to your account (and
+  opens its sign-in page in the browser on a desktop), `ovis logout` takes it out again after a typed
+  yes, `ovis approve` answers the devices waiting to pair and `ovis pair --relay` shows the relay's
+  code. `ovis status` also names the account and the relay. The old names (`add`, `link`,
+  `link --code`, `pair --approve`) keep working.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- `ovis login` is laid out as `codex login` is: 1/2 Sign in (the browser opens on a desktop; over SSH
+  or with `--no-browser`, the address and code to type), 2/2 Let this PC in, and how to check or undo it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- `ovis logout` says plainly that it cuts off every device of the PC, code-paired ones too, and takes
+  the PC off the account's list of PCs with the PC's own proof.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On Windows, the installer puts an `ovis` command on your PATH.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- `ovis tui` opens Ovis's own terminal screen, built into Ovis: there is no separate program to
+  build any more, and `OVIS_TUI_BIN` is no longer used (it says so once). It still shows
+  herdr-core's terminals with herdr's keys from your herdr config, on Linux and macOS. With no
+  herdr-core running it asks `Start it? [Y/n]` at a terminal instead of only exiting. It draws like
+  herdr's own screen: herdr's help that scrolls and filters (`prefix+?`), its small menu, its Go to
+  picker of every terminal (`prefix+g`), its right-click menus, and on a narrow window herdr's
+  layout and switcher. It adds copy mode with search and copy hints (`prefix+[`) and a lock that
+  sends every key to the pane (`ctrl+alt+g`) ([docs/tui.md](docs/tui.md)).
+  ([#4544](https://github.com/devswha/ovis/pull/4544))
+- Command palette's Recent section now shows up to eight recently visited panes, not counting the
+  selected one (up from 3), and stores nine so the selected pane does not take a row (#4035).
+  ([#4471](https://github.com/devswha/ovis/pull/4471))
+- In the phone app and at app.ovis.sh, a sign-in made there days ago adds a PC with one press: Add on
+  a PC's card and Add and pair prove the sign-in with the key it registered instead of asking to sign
+  in again. On a PC's own page, in the desktop app, or for a sign-in made from a pairing screen, an
+  old sign-in is still asked to sign in again, as before.
+  ([#4546](https://github.com/devswha/ovis/pull/4546))
+- The card of a PC that asks to join your account shows its system and roughly where it asked from,
+  and how many minutes are left. Once the time runs out it says to start again on the PC, and offers
+  No only. No works however long ago you signed in.
+  ([#4546](https://github.com/devswha/ovis/pull/4546))
+- The phone apps open on Connect a PC with the desktop's three tabs, Ovis relay, Tailscale and
+  SSH, instead of a sign-in first: the sign-in is in the Ovis relay tab, Tailscale lists the PCs
+  this phone opened on the tailnet (on Android, Tailscale turned off shows Open Tailscale alone),
+  and SSH takes SSH's user@host, a PC's https address behind Add by address, and the addresses this
+  phone opened before as Saved addresses.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On a phone, More names the account signed in to the Ovis app (it opens the account in Settings)
+  above Sign out.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A device that drives a PC over the relay (the hosted app at app.ovis.sh, the phone app) can now add the
+  account's other PCs to that PC, so every PC of the account can show all of them.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC added from another PC of the account lets that PC only watch it: the other PC's devices can see
+  it through that PC but cannot type, change or add PCs there until each device is told apart. PCs
+  added before keep the access they had.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Relay connections now stay on the relay: a PC no longer moves them to a direct same Wi-Fi or
+  Tailscale connection, or listens on those addresses for one, unless you turn on Direct connection
+  under Settings → Devices and PCs → More settings → Devices and access, so after this update it is
+  off on every PC where you had not turned it on yourself.
+  ([#4543](https://github.com/devswha/ovis/pull/4543))
+- Add a connection's Ovis relay tab, in this PC's own window signed in to its account, lays its top
+  out as the Tailscale tab's: the account QR code, the six-digit pairing code beside it on a press, then
+  the other PCs this PC can reach (its Tailscale login's PCs and its ssh config hosts) with Add,
+  which opens Add PC for that host to add it to your account over SSH; a PC already in your account
+  says so. A field at the foot takes a PC not in the list.
+  ([#4518](https://github.com/devswha/ovis/pull/4518))
+- The Tailscale tab lists each PC once, however many ssh config aliases reach it, and takes a PC
+  not in the list in a field at its foot.
+  ([#4518](https://github.com/devswha/ovis/pull/4518))
+- **Remove** in Manage account now takes the PC out of the account for good, also a PC that was
+  added by pairing a device: once it is online again, the account's devices no longer open it, and
+  devices paired with the PC itself still do.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC that was added to an account in one press before this release stays in that account after
+  the update, once the account service confirms that add. Until the service answers, the account's
+  devices are told the PC could not reach the account, and devices paired with the PC itself keep
+  working. Only a PC the account had removed, or that a device merely listed again, is added again
+  at the PC: the account's devices show **Add this PC to your account again** for it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- After a restart, a device paired with the PC itself no longer waits when the PC can read its
+  account but cannot confirm its own place in it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The server uses a third to a half less CPU while several terminals print busily: the replay kept
+  for a late joiner no longer re-encodes its whole tail on every chunk of output.
+  ([#4534](https://github.com/devswha/ovis/pull/4534))
+- The sidebar's Setup: N left row opens a checklist of the setup parts instead of the whole setup
+  guide: each part left opens its own setting (a new workspace, Add a connection on the Ovis relay
+  tab, alerts), and the done ones are ticked.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The hosted app and the phone app open an online PC by themselves: the one used last, else the
+  next saved PC that answers, also when the one a launch opened turns out off. The front page shows
+  only when no PC is online, with Check again.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- When the open PC goes away (switched off, gone from the relay), the app moves to another saved PC
+  that answers, without asking. Typed drafts stay unsent.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Either may also pick an account PC this device was never paired with, once the PC has checked in
+  with the account, its first 24 hours have passed, and no "added before you joined" notice for it is
+  still open here.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The agent inbox opens from **Inbox** beside the Settings gear at the sidebar's foot, with a badge
+  counting the sessions waiting for you. The sidebar's head keeps only the Ovis mark: on a phone the
+  open drawer's header names the PC and workspace instead of the pane's agent and name, and its Ovis
+  mark closes the drawer.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On an account with a signed list, **Sign out every device** now says that this device keeps its
+  place in the list (signed in again, it opens your PCs with no Allow) and that **Disconnect** on its
+  own row takes it out too, also when it is the only device in the list.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Desktop split view now draws each half's tab strip in the same browser-style tab row as a
+  single pane, with shell icons, an active-tab close button, and a More overflow menu (#3290).
+  ([#4467](https://github.com/devswha/ovis/pull/4467))
+- Add PC over SSH says where an add to your account's signed list stopped and what to do next (add
+  that PC with the number it shows, update Ovis there, or add it again to finish), and never shows a
+  reply for another PC or account as Added.
+  ([#4649](https://github.com/devswha/ovis/pull/4649))
+- Add a connection's Tailscale tab never asks for a terminal: Open with Tailscale has this PC run
+  `tailscale serve` itself and then shows the phone QR code, Tailscale off opens the Tailscale app
+  (macOS, Windows), Get Tailscale links to the download for this PC's system, and the tab moves on
+  by itself once Tailscale is on. The command shows only when Tailscale refuses the serve.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Settings → About → Anonymous usage counts, the ovis.sh FAQ and the privacy policy now name the
+  daily counts' panes per kind of agent by who started them, the agents' versions and the way
+  answers to agents went.
+  ([#4665](https://github.com/devswha/ovis/pull/4665))
+- The anonymous daily usage counts also say, per kind of coding agent, how many panes the Ovis
+  server started and how many were started otherwise, the agents' versions (major.minor only, for
+  Claude Code, Codex and OpenCode), and how the day's answers to agents went (through the agent's
+  own channel, as keys for a card read from its record or off the screen, or at the terminal), as
+  ranges. Settings → About → Anonymous usage counts shows them under What is sent.
+  ([#4663](https://github.com/devswha/ovis/pull/4663))
+- Pairing two account PCs no longer requires matching digits. A member can allow watch access
+  after their app verifies the requesting PC against their own completed account pairing.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+
+### Removed
+- app.ovis.sh no longer has the account overview page. Old links to it open the app.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+
+### Fixed
+- A phone or browser that reaches a PC through the account no longer shows a red
+  "/api/machines failed (403)" card at the top of the sidebar: the PC answers its PC list with
+  this PC alone, as the terminal connection already does, and a PC from before this fix keeps
+  sending the list over that connection without the card.
+  ([#4485](https://github.com/devswha/ovis/pull/4485))
+- On a PC that follows no account list, `ovis approve` no longer says a device "is let in" when a
+  block on that PC keeps it out: it says the device is not let in until the block is lifted, and
+  an up-to-date device says the PC keeps it out for now instead of "Nobody approved this device"
+  (an older app still shows that generic message).
+  ([#4779](https://github.com/devswha/ovis/pull/4779))
+- Settings → Devices and PCs now lists a device that reaches the PC through your account, tagged
+  "Through your account", with its own rename and Revoke. The PC's own window also shows a "new
+  device" notice when such devices get in, one notice for the devices let in together, and takes it
+  back if they are removed again.
+  ([#4513](https://github.com/devswha/ovis/pull/4513))
+- Manage account offers **Remove** for a PC the account's signed list holds whether it is on or off,
+  through the same confirm and fresh sign-in; the confirm says it then comes back only as a new PC.
+  On an account with no list, only a PC that is off is offered it, as before.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A PC row that the account's list does not hold yet and that posted no keys no longer only says to
+  update Ovis on it: it says it is added from that PC (`ovis add`, or Add this PC to my account
+  there), and that an Ovis older than 0.5.10 is updated first.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A PC's sidebar says in the page's language why it did not add another PC of the account. A PC that
+  refuses before asking anyone (most often one no device of the account was paired at, so nobody
+  there may approve) is no longer said to be maybe out of the account: the row says that only a
+  device of the account paired with that PC can let another PC in there.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A row of the account's PCs that said **Sign in again** clears once the page is signed in to that
+  account again, and that PC is then added as the others are, with no reload.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Through a PC's page, the account's other PCs, and a PC added to this app that keeps not answering
+  through the relay, no longer read **Switched off**: nothing answering in time does not say a PC is
+  off (it may be on another relay, or busy). They read **Can't reach the PC: it may be off**, and a PC
+  whose answer was kept away otherwise (the relay unreachable from that PC, a PC that began and did
+  not finish) reads **Can't reach the PC**. The check waits 15 seconds for an answer, as a device
+  does, instead of 10.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- An agent started over ACP no longer fails now and then to start on a busy PC, or refuses the task
+  it was started with as busy: Ovis hands it over only once it has read everything its keeper said.
+  ([#4671](https://github.com/devswha/ovis/pull/4671))
+- Linux and macOS server installs and desktop apps now carry the ACP keeper. If the keeper is
+  unavailable, the server and its terminals still work.
+  ([#4601](https://github.com/devswha/ovis/pull/4601))
+- `ovis add` says what to press only once the PC said how its account adds it. On an account that
+  keeps a signed list it no longer prints **Press Add on a device of your account** first: until the
+  PC answers it says that it asks, then **Compare a number with a device of your account** with the
+  reason, or the one-press step where the account keeps no list.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- An Antigravity (agy) timer of up to 24 hours keeps its turn waiting until it is due even with a
+  command running beside it, instead of letting go after 30 minutes.
+  ([#4685](https://github.com/devswha/ovis/pull/4685))
+- A pane that switches from Antigravity to Grok while its session is being looked up no longer
+  shows the Antigravity session's background tasks.
+  ([#4685](https://github.com/devswha/ovis/pull/4685))
+- Antigravity question cards wait for write-in text to appear before submitting and no longer
+  submit a draft with different spacing or mistake indented terminal output for a question footer.
+  ([#4730](https://github.com/devswha/ovis/pull/4730))
+- Antigravity Chat recovers when a ledger is rewritten in place, retries a refresh when the ledger
+  is replaced during the read, and no longer shows a fresh greeting for a missing ledger with
+  recorded history or for a deleted presence lock the process still holds.
+  ([#4730](https://github.com/devswha/ovis/pull/4730))
+- Antigravity usage on Linux shows a locked desktop keyring when the stored sign-in is unavailable.
+  ([#4292](https://github.com/devswha/ovis/pull/4292) by @Haeminway1)
+- Chat no longer goes blank for an Antigravity (agy) session that has run for a day or two: Ovis
+  reads its conversation database up to 256 MiB instead of stopping at 64 MiB.
+  ([#4680](https://github.com/devswha/ovis/pull/4680))
+- Antigravity (agy) Chat mode now reads the model and reasoning effort from `transcript_full.jsonl`
+  (`Model Selection` settings changes and `PLANNER_RESPONSE.model`) when the live terminal status
+  row is unavailable (such as on `herdr-core` or a scrolled terminal).
+  ([#4468](https://github.com/devswha/ovis/pull/4468))
+- Antigravity (agy) Chat mode now attaches matching consecutive `GENERIC` tool outputs directly to
+  their `PLANNER_RESPONSE` tool calls instead of emitting duplicate `Tool output` rows for every
+  call.
+  ([#4468](https://github.com/devswha/ovis/pull/4468))
+- On herdr-core, an Antigravity CLI (agy) turn that ends on an artifact or plan for review ("Approve plan")
+  no longer shows an Enter/Esc card that refuses a typed reply: the pane is at rest, and the composer's
+  message goes to agy's input box.
+  ([#4326](https://github.com/devswha/ovis/pull/4326) by @jimbb)
+- Send now on a working Antigravity CLI (agy) sends the message at once (agy's alt+m) instead of
+  leaving it in agy's own queue until the turn ends.
+  ([#4325](https://github.com/devswha/ovis/pull/4325) by @jimbb)
+- A PC that took its keys in your account's list while you took a while to confirm the number no
+  longer refuses the first device it allows: it waits the moment the account service asks and
+  sends the same entry again.
+  ([#4750](https://github.com/devswha/ovis/pull/4750))
+- The card that asks a device of the account to approve a new device names the PC the request came
+  through by the account's name for it when this device opens that PC through the account, not by
+  the start of its id.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- On Android, pasted RSA and ECDSA PEM keys now open with non-ASCII OpenSSH passphrases.
+  ([#4684](https://github.com/devswha/ovis/pull/4684))
+- In the phone apps, SSH from the hosted Add a PC opens the SSH setup right over that screen: Back
+  or Cancel returns to it as it was, instead of to the app's own page.
+  ([#4501](https://github.com/devswha/ovis/pull/4501))
+- Offline with a saved PC, the app says it cannot connect to the internet instead of blaming the
+  PC, and no error page shows a raw network error code; when the hosted app itself did not open,
+  it is not called "this PC".
+  ([#4501](https://github.com/devswha/ovis/pull/4501))
+- The sign-in buttons of a build whose first screen is the app's own page read "Continue with
+  Google" and "Continue with Apple", as the hosted screen does.
+  ([#4501](https://github.com/devswha/ovis/pull/4501))
+- Answers to Grok's and Muse's approval cards are no longer refused as changed while the agent's timer ticks.
+  ([#4568](https://github.com/devswha/ovis/pull/4568))
+- Refusing a GitHub Copilot CLI or Letta Code approval from its card now refuses it: the card presses
+  Esc for their "No, and tell … what to do differently" row, which neither takes as a typed number.
+  ([#4678](https://github.com/devswha/ovis/pull/4678))
+- A Grok Build approval card can be refused: it offers Grok's own "No, reject" row instead of Esc,
+  which in Grok moves to the scrollback and leaves the approval waiting.
+  ([#4678](https://github.com/devswha/ovis/pull/4678))
+- `ovis approve` (and `ovis add`'s wait for a first device) on a PC pinned to its account's signed
+  list no longer says "is let in" for a join from an Ovis older than 0.5.10, which that PC cannot
+  let in: it approves nothing and says to update Ovis on that device, then ask to join again. The
+  PC's own window says the same, with no Allow or number field for that join, and so does a
+  member's approval card on another device, where Approve approves nothing for it either.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- `ovis add --approve` asks about the device that adds the PC as that device shows it: the number is
+  typed there (or compared), then its last three digits here, as the PC's own window asks. It used to
+  say to approve only if the device's screen showed the number, which that device shows only once
+  it was typed.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A file that could not be attached says why on the note's own line, and an answer with no words
+  names its HTTP status.
+  ([#4612](https://github.com/devswha/ovis/pull/4612) by @Danipulok)
+- A device that came in when its account moved onto a device list now forgets its copy of that
+  list when it signs out, leaves the account or is removed, as every other device does.
+  ([#4753](https://github.com/devswha/ovis/pull/4753))
+- An unsent answer in a prompt card moves with its pane to another workspace, so it is no longer
+  offered under the pane's old ID after herdr restarts; newer text typed in another tab is kept.
+  ([#4472](https://github.com/devswha/ovis/pull/4472))
+- On desktop, the composer's context ring can be reached by keyboard; its focus shows how much
+  context is left and the token counts.
+  ([#4472](https://github.com/devswha/ovis/pull/4472))
+- The times in Recover unsent text keep counting while the dialog stays open.
+  ([#4472](https://github.com/devswha/ovis/pull/4472))
+- A Codex `$` skill is no longer kept from "No command matches" by a hidden `/` command of the
+  same name.
+  ([#4472](https://github.com/devswha/ovis/pull/4472))
+- An event from another pane no longer draws every message of the open conversation again, which
+  made typing in Chat stutter on a phone while other panes were busy.
+  ([#4567](https://github.com/devswha/ovis/pull/4567))
+- Chat no longer suggests plan, permission, model or effort commands whose results it cannot show.
+  Commands labeled Terminal are still listed, and commands typed by hand still work as before.
+  ([#4639](https://github.com/devswha/ovis/pull/4639))
+- Chat keeps your reading position when you return from another tab, workspace, or the terminal,
+  including when you were reading an earlier page.
+  ([#4439](https://github.com/devswha/ovis/pull/4439) by @yulong-ge)
+- Chat drops Stop's second Escape when the turn ends or a new immediate send starts, without interrupting Stop when a follow-up is held or queued.
+  ([#4728](https://github.com/devswha/ovis/pull/4728))
+- Chat reads Claude Code's experimental Code Mode, where the model's calls are JavaScript a REPL tool
+  runs: a REPL call shows its script's output once it arrives instead of `(dispatched #N)`, Code Mode's
+  Poll calls are no longer rows of raw event markup, and each call a script made shows its own output.
+  ([#4390](https://github.com/devswha/ovis/pull/4390) by @nocstah)
+- A Claude Code Bash approval that Ovis started Claude for is built from Claude's own request:
+  the whole command and Claude's words, also when the dialog says "This command requires
+  approval" or is taller than the pane. Two requests for the same command each get their own card.
+  ([#4523](https://github.com/devswha/ovis/pull/4523))
+- A long command in an approval card wraps inside the card instead of running out past its edge.
+  ([#4523](https://github.com/devswha/ovis/pull/4523))
+- Chat finds a Claude pane's default conversation store even when the Ovis server was
+  started with a different `CLAUDE_CONFIG_DIR`.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- A Chat message queued for a Claude Code session whose own turn has ended while its teammates or
+  background agents keep working is sent at that rest again, as typing in its terminal would be,
+  instead of waiting under "Next turn" until all that work is over. Claude Code reports such a
+  session as working and writes no turn end of its usual kind then; its answer, and its Stop hooks'
+  summary where it runs any, now mark the rest.
+  ([#4484](https://github.com/devswha/ovis/pull/4484))
+- A stop in Claude Code (Esc) shows in the chat as one quiet "Stopped" line where the turn stopped,
+  not as a message from you reading `[Request interrupted by user]`.
+  ([#4466](https://github.com/devswha/ovis/pull/4466) by @nocstah)
+- Clear a Send now copy when an Ovis-managed Codex server acknowledges that request or records
+  its message ID. A matching line from another terminal no longer counts as confirmation.
+  A stale copy already cleared by that transcript receipt is not sent again after a bridge restart.
+  ([#4478](https://github.com/devswha/ovis/pull/4478) by @christso)
+- Codex chat recognizes complete formatted progress messages while tools are running and keeps
+  their verified conversation connection when subsequent tool output scrolls the message away.
+  ([#4252](https://github.com/devswha/ovis/pull/4252) by @chung-song)
+- Codex Chat no longer falls back to the previous conversation when an older thread could be
+  open and the terminal does not show which conversation is current.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- A Codex pane Ovis started on Codex's own server no longer counts a subagent's finished turn as the
+  end of its own turn.
+  ([#4660](https://github.com/devswha/ovis/pull/4660))
+- On a phone, a model name cut to its shortest steps out of the message box's model pill again, so
+  the context ring after it is drawn whole instead of cut.
+  ([#4160](https://github.com/devswha/ovis/pull/4160) by @Yoonwoo-Ha)
+- Retrying an unchanged chat draft after a brief disconnect no longer enters it twice.
+  ([#4641](https://github.com/devswha/ovis/pull/4641))
+- A PC added from the unconfirmed-PC notice shows in Your PCs at once, without a reload, and a
+  sign-in that cannot add it there no longer shows the warning about a typed code beside the line
+  that says to add it with the number on the PC.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC added to your account with a sign-in code is no longer stuck unconfirmed when your only
+  other device is a phone: a signed-in phone or browser asks to add it (Add / No), naming it only by
+  the name it gave itself, for ten minutes after it was listed; an older one offers Remove from my
+  account. No removes it from the account, and an added PC is new for 24 hours like a one-press add.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Add a connection scrolls on every tab, the Mac app's window included, with its header and tabs
+  kept in place. The Tailscale tab shows the phone's QR code and code above its list of PCs, and
+  a PC an ssh config names by its Tailscale IP is listed by its Tailscale name, the IP beside it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On iPhone, Back from My PCs to a PC page no longer leaves it reconnecting for good: a page
+  brought back from the browser's page cache connects again.
+  ([#4500](https://github.com/devswha/ovis/pull/4500))
+- Copilot Chat no longer opens a possibly stale session from a lone marker when the retained logs
+  start after launch and no longer name the active session.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- Shortening a Copilot log in place without a matching rotation no longer revives an older
+  session from that log.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- Chat reads the foreground session from Copilot's `--ui-server` again with Copilot CLI 1.0.113
+  and later, which speak protocol 4. Panes on an older CLI (protocol 3) keep their Chat; any other
+  version uses Terminal.
+  ([#4133](https://github.com/devswha/ovis/pull/4133) by @YuuuXie)
+- On herdr-core, opening or switching terminals groups the initial history into larger updates,
+  reducing visible scrolling to the newest rows.
+  ([#4768](https://github.com/devswha/ovis/pull/4768))
+- A parent agent can stop a child it started even after its delegation permissions are reduced.
+  ([#4673](https://github.com/devswha/ovis/pull/4673))
+- Decline on a PC's request to join the account now refuses it: the PC is taken off the account for
+  every device and is not added, and its Settings says another device declined it; the PC asks
+  again only when Add this PC to my account is pressed again.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A macOS staging preview opens its own profile and connects to staging without a launcher script.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Add PC, opened from the relay tab's list of PCs in this PC's own window, offers Add it to my
+  account again: it read the hosted app's account service, which a PC's own page does not have.
+  ([#4530](https://github.com/devswha/ovis/pull/4530))
+- On a phone with Tailscale off, opening a PC by its other saved Tailscale address from a relay PC's
+  failure card shows Turn on Tailscale with Open Tailscale, instead of doing nothing.
+  ([#4530](https://github.com/devswha/ovis/pull/4530))
+- Add a connection no longer shows six pairing digits nobody asked for after Add this PC: a code the
+  setup guide's QR code made shows there only once Get a pairing code was pressed in that sheet.
+  ([#4530](https://github.com/devswha/ovis/pull/4530))
+- Chat does not press Enter when an agent menu appears after the fallback paste. It asks the user
+  to check the terminal before trying again.
+  ([#4726](https://github.com/devswha/ovis/pull/4726))
+- A new account's first phone can now open the PC it just added: the PC's own window shows a card with
+  the number to compare and Allow / Decline, and the phone says which PC to press Allow on, instead of
+  "cannot take this device yet".
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On a PC in an account, a device paired by QR code or code that waits for this PC's screen now shows in
+  the PC's own window with its fingerprint and a button that opens the confirm page, where it is approved.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- With Step 2 off, a PC no longer takes the rows and pairings of another PC's state folder left
+  beside its own: a device paired to that other PC is not let in here.
+  ([#4647](https://github.com/devswha/ovis/pull/4647))
+- A question Gajae Code asks with its ask tool shows on its card whole and in its own Markdown,
+  instead of its last line as the question and the lines above it in a plain box under it. The
+  card is only rebuilt when the session's one open ask call is the selector on screen.
+  ([#4581](https://github.com/devswha/ovis/pull/4581) by @najy97)
+- Chat no longer confirms Grok's Send now in minimal mode just because the queue count is not drawn.
+  ([#4726](https://github.com/devswha/ovis/pull/4726))
+- An iPhone photo saved as HEIC or HEIF is attached as a JPEG, which the agents can read.
+  ([#4611](https://github.com/devswha/ovis/pull/4611) by @Danipulok)
+- On herdr-core with hc 0.1.21, a chat message to a Claude Code that was typed at a shell prompt is
+  no longer refused with "Claude Code's input box in the terminal may not be empty" while the box
+  shows only Claude's grey tip or suggested prompt. hc 0.1.21 paints the shell's lines before the
+  full-screen program's screen, and Ovis read the shell's last line into that screen's top row, so
+  its colors never matched the screen. Every full-screen program there, whether a shell started it
+  or it is the terminal's own, is again read without history, so Ovis no longer makes hc scroll it
+  to read its history (#3128).
+  ([#4323](https://github.com/devswha/ovis/pull/4323) by @nocstah)
+- On a herdr-core server the page reads an agent's input row from the attach on, not only once the
+  agent draws again: herdr-core's attach paint begins by ending a synchronized update that never
+  began (`CSI ? 2026 l`), which no longer makes the page wait for a whole synchronized frame. Chat's
+  note that a command's screen (Codex's `/model` list) is still open in the terminal shows again.
+  ([#4491](https://github.com/devswha/ovis/pull/4491) by @nocstah)
+- A workspace of another PC's herdr-core machine (one added with `hc machine add`) that sits on a
+  linked git worktree is drawn under its repository's row, as on this PC's own core. git is asked
+  on that machine through the core; those worktrees are only drawn, never opened or removed from
+  here.
+  ([#4438](https://github.com/devswha/ovis/pull/4438) by @ybaha)
+- On herdr-core, a tab with no name of its own takes its agent's session title again: a tab the Herdr
+  app named after its agent's program ("Claude Code") counts as unnamed, as in the app, and a tab's
+  number no longer counts an app tab with no terminals left, so the strip no longer reads either as a
+  name someone gave the tab.
+  ([#4314](https://github.com/devswha/ovis/pull/4314) by @todor-a)
+- Recognize Hermes panes, approval cards, and native conversations when the official POSIX installer launches its CLI, and confirm that Hermes started.
+  ([#4784](https://github.com/devswha/ovis/pull/4784))
+- An HTML page drawn from a PC (an agent's report or chart) shows again in the hosted app at
+  app.ovis.sh: Pages answered the page's frame with a redirect to an address that carried the
+  app's own policy, which refused the frame's script, so the page stayed blank.
+  ([#4564](https://github.com/devswha/ovis/pull/4564))
+- In the phone app, the hosted app's SSH tab takes SSH's user@host: it opens the app's own SSH
+  screen with that login filled in, as the connect screen's SSH field does. A browser shows no SSH
+  there, and Add a PC's SSH no longer fails on the hosted page.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Inbox rows behind slow panes get another chance to show their last words in smaller batches.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- **Invite a PC** (Add PC → Ovis relay) is now offered on every device that may write the account's
+  signed list, in the phone apps and in the hosted app in a browser. Before, it was drawn only in a
+  build no shipped app ran, so no invite could be made for `ovis join`. A PC's own window, which
+  makes no invites, now says where to make one.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- In the iPhone and iPad app, a page shown in a frame inside a PC's page (a dev server's page in
+  the web panel, a file's page with its scripts on) can no longer ask the app to open or forget a
+  PC, change its alerts or start a sign-in.
+  ([#4563](https://github.com/devswha/ovis/pull/4563))
+- In the iPhone app the status bar's clock and icons stand out on the page under them: dark on a
+  light theme, light on a dark one, and they follow a theme change at once. They were light on
+  every PC and on the hosted Connect a PC screen, so invisible on a light theme.
+  ([#4497](https://github.com/devswha/ovis/pull/4497))
+- A PC that joined an account's signed list by an invite no longer offers `ovis approve` for a
+  device that asks to join it, which it cannot let in: it says to allow that device on another
+  device of the account, and asks for no six digits.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- `ovis join` with an invite that the account's signed list does not hold as open (revoked, used,
+  run out, or made before the list) says so in words, as `invite_invalid`, instead of printing the
+  account service's code (`invite_not_in_list`).
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- The "a new device joined" notice now waits on the PC until someone sees it: a window of that PC opened
+  later (the desktop app, localhost, or app.ovis.sh through the relay) still shows it, also after a
+  restart, until one window dismisses it, which clears it everywhere. The new device itself never
+  sees a notice about its own join.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Asking to join a PC whose Ovis cannot reach the account service now says that the PC is on but could not
+  reach your Ovis account, within seconds, instead of "Machine offline" or that the PC takes no devices.
+  The PC still lets no device in that it cannot check with the account.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Kimi Code panes on Windows show their native conversation and keep it while the pane's own Kimi process is idle.
+  ([#4285](https://github.com/devswha/ovis/pull/4285) by @nobyArdor)
+- Chat no longer mistakes Kilo's earlier message for an unsent draft across a blank screen row.
+  ([#4728](https://github.com/devswha/ovis/pull/4728))
+- Chat recognizes a private-use glyph typed in the terminal and a lone inverted character in Letta.
+  ([#4728](https://github.com/devswha/ovis/pull/4728))
+- A large Codex edit (an exec script over about 1.3MB) shows its file summary in Chat again, and
+  scripts over about 120KB no longer stall the server for tens of milliseconds while it is read.
+  ([#4517](https://github.com/devswha/ovis/pull/4517))
+- An interrupted Letta Code approval no longer sends a failure alert when a different approval ends.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- A PC that follows its account's signed list names the list's devices in its own Devices list as
+  the list names them (opened with the key to the names it was given), with their kind, instead of
+  "Device · Browser" for each, also on a PC just added to the list, with no restart, and for devices
+  named before that PC came into the list. A name it cannot open stays "Device", and a name a person
+  gave a row at the PC is kept.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A device asking to join through a PC that joined the account by an invite, approved at that PC,
+  is told that this PC lets nobody into the account's list itself and to approve it on another
+  device of the account, instead of only "could not add it. Ask to join again."
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- `ovis logout` can read the local account on a server protected by `OVIS_TOKEN`.
+  ([#4773](https://github.com/devswha/ovis/pull/4773))
+- A pane opened while its program waits at a password prompt shows the masked input again on a slow
+  device: the prompt drawn before the terminal's renderer finished loading is now read once it has.
+  ([#4785](https://github.com/devswha/ovis/pull/4785))
+- A device approved by another device can finish joining after the PC's account-list rate limit
+  resets. The number comparison for adding a PC also waits long enough for that limit to reset.
+  ([#4774](https://github.com/devswha/ovis/pull/4774))
+- On a phone, More → Connect a PC on a PC page of the hosted app opens Add a PC again: the menu's
+  own step back as it closed cancelled the load, or brought the PC page back right after it.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On a phone, Back from Add a PC opened by More → Connect a PC while a terminal peek was up lands on
+  the PC page, and one more Back leaves it, instead of taking two presses.
+  ([#4482](https://github.com/devswha/ovis/pull/4482))
+- A PC that came into its account's signed list as the account moved, with no key of its own in it
+  yet, no longer says it joined by an invite when it is asked to approve a device: `ovis approve`,
+  the asking device and an add over SSH say what it is and that `ovis add` on that PC gives it its
+  keys. `ovis add` there now does that, by the number compared with a device of the account,
+  instead of saying the PC is in an account already.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Such a PC's own window offers **Add this PC to my account's list**, and a device of the account
+  offers Add for it in Manage account and My PCs once it asks for its keys: the number both show
+  gives it its keys, after which it can let a new device in.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A device that a PC keeps out by a block on that PC is no longer told that it was not added to
+  the account: `ovis approve` and the device say that the PC keeps every device newer than the
+  blocked one out until the block is lifted, and where to lift it.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Moving a pane that has already resumed work no longer sends a stale question alert.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- Keep an open question's alert when a moved pane's new status or roster arrives before the move.
+  ([#4790](https://github.com/devswha/ovis/pull/4790))
+- With no internet on the phone, My PCs says so in one line with Try again instead of blaming the
+  account service, keeps listing the PCs of your account it showed last, and a tapped PC says to
+  connect first rather than that its name was not found. The list reads everything again once the
+  network is back.
+  ([#4509](https://github.com/devswha/ovis/pull/4509))
+- On a phone, a long PC name in My PCs gets the whole first line: the In use now, On and Off words
+  move to the second line, beside the way tag.
+  ([#4509](https://github.com/devswha/ovis/pull/4509))
+- A device that signs in to your account is named after its browser and system ("Chrome
+  (Android)", "Ovis app (iPhone)") in the new-device notice and the account's lists, instead of
+  "Device 9". Devices already named stay as they are.
+  ([#4506](https://github.com/devswha/ovis/pull/4506))
+- The new-device notice no longer says "Two-step sign-in not confirmed": most sign-ins never report
+  two-step, so the line alarmed without anything to do. It still names the sign-in method when the
+  account knows it, and still says when two-step is set.
+  ([#4506](https://github.com/devswha/ovis/pull/4506))
+- A PC added to your account less than 24 hours ago (by `ovis add`, the Mac app's add over SSH or
+  one press) opens when you press **Ask to join** on its page: the device signs in through your
+  account first, as for any other PC of the account, and asks the PC to let it in only when that is
+  refused. Before, the press always asked the PC, so a PC with no screen could not be opened for a
+  day. It still never opens without that press, and keeps its **New PC** mark and
+  **I didn't add this**.
+  ([#4531](https://github.com/devswha/ovis/pull/4531))
+- On a phone, **Ask to join** on a PC added to your account less than 24 hours ago now asks that PC
+  to let the device in when it does not let it in through your account. Before, the page went back
+  to My PCs and asked nothing, so nobody could open such a PC from a phone.
+  ([#4540](https://github.com/devswha/ovis/pull/4540))
+- "Not me" on a new device's notice is kept by the account service too, so a PC that was off also
+  blocks that device and its sign-in ends. The block named the device by the PC's own count of
+  the devices it let in, which the account service refused whenever that count ran apart from
+  the account's.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- When the account service does not take a "Not me" block, the device no longer asks you to block
+  again from the same device, which cannot work. It now says that a PC that was off may still let
+  that device in, and to block it from an older device or use Sign out every device.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- An answer to an OmO question that did not wait no longer shows the `[Answer to question …]` line
+  or internal `[The user's …]` label blocks OmO wraps around it in the chat, as OmO's own screen
+  shows the answer inline.
+  ([#4473](https://github.com/devswha/ovis/pull/4473) by @Yoonwoo-Ha)
+- An OmO that Ovis started stays RUN while it waits to retry a request the model provider failed,
+  instead of reading DONE with a failure alert at the first failed attempt, and reads DONE (or
+  failed) once OmO answers or gives up. A retry that shows nothing for over a minute still reads
+  DONE, as before.
+  ([#4659](https://github.com/devswha/ovis/pull/4659))
+- OmO chat keeps finding conversations in folders crowded with artifacts and session sidecars.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- On herdr-core, Ovis gives pending OpenCode session saves time to finish on orderly shutdown.
+  ([#4727](https://github.com/devswha/ovis/pull/4727))
+- An OpenCode 2 sign-in made with `opencode auth login`'s device or browser flow is now listed as a
+  signed-in account, with its Go limits when the account has Go, instead of "No accounts signed in".
+  ([#4749](https://github.com/devswha/ovis/pull/4749) by @josephdburdick)
+- Chat shows assistant replies, reasoning and tool calls from OpenCode 2.4 sessions.
+  ([#4609](https://github.com/devswha/ovis/pull/4609) by @iyuzhang)
+- Stopping a pane's agents now reports children that were still opening when Stop began, even if
+  they become ready before the result comes back.
+  ([#4786](https://github.com/devswha/ovis/pull/4786))
+- `ovis add` (and `install.sh --add`) no longer stops after 30 seconds waiting for a relay that a PC
+  signed in on the link page cannot bring online. After the sign-in it names the account that signed
+  in and its PCs, asks you to type `yes`, then waits up to 10 minutes for **Add** on that PC's card
+  in Ovis on your phone or another PC, comes online and says **Added**. `--account <id>` checks the
+  account instead of asking, and is needed where the command does not run in a terminal (a script,
+  a coding agent). On Ctrl+C or after the 10 minutes it tries to take the PC off the account's list
+  again, and says what is left and what to do.
+  `ovis add --qr` keeps the QR code.
+  ([#4514](https://github.com/devswha/ovis/pull/4514))
+- **Add this PC to your account?** adds the PC with any fresh sign-in of the account, a Google
+  sign-in without two-step included, instead of saying to add it with the number. It says when the
+  account added as many PCs as it may in a day, and to press No for a code someone else gave you.
+  ([#4514](https://github.com/devswha/ovis/pull/4514))
+- A PC with no screen can now let in a phone that asks for six digits when it first opens the PC after
+  `ovis add`. Only the PC itself may accept that request, and `ovis approve` used to skip it and say no
+  device was waiting. Now `ovis approve` names the device, its account and when it asked, and lets it
+  in once the six digits it shows are typed. `ovis add` at a terminal goes on after "Added." and asks
+  for those digits itself, ending as soon as the phone opens the PC without them; without a terminal it
+  says to run `ovis approve`.
+  ([#4532](https://github.com/devswha/ovis/pull/4532))
+- `ovis <command> --help` only prints the command's help: `ovis stop --help` no longer stops Ovis,
+  and a flag a command does not take (`ovis login --aprove`) is refused instead of ignored.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- `ovis --version` prints the version of the Ovis that runs.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- `ovis add --account <id>` on a PC already in another account no longer reports success: it
+  fails, names that account by the start of its id, and says to run `ovis logout` first. The same
+  account still ends with exit 0.
+  ([#4549](https://github.com/devswha/ovis/pull/4549))
+- **Add this PC to my account** in the PC's own window now adds the PC to an account that keeps a
+  signed list. It asks the PC to start the add by the list first, as `ovis add` does: the phone's
+  row offers Add, both screens show the number, and the window confirms it. Before, the window
+  waited with no end and the phone said to update Ovis on the PC. Stop waiting gives the add up,
+  an add that ends says why, and an account service that does not answer is said as such.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A terminal you click on a PC no longer falls back to a phone's size a moment later when the
+  phone had just opened the same pane: a window in use that learns late whether herdr can attach
+  no longer asks for its own size again.
+  ([#4444](https://github.com/devswha/ovis/pull/4444))
+- Queued Pi messages, including a new workspace's first message, stay held if the original session cannot be confirmed.
+  ([#4728](https://github.com/devswha/ovis/pull/4728))
+- A signed-in phone that opens straight into one PC of the account now sees a second PC that asks
+  to join from its own Settings: a row names it as it named itself, with Allow, which opens that
+  PC's page to add it with the number its screen shows, and Decline. The Ovis relay tab also shows
+  the new-PC card for a PC added in one press, with its one-tap removal.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On a phone, More → Pane and tab stays available and its commands still work when the keyboard closes and the tab row comes back.
+  ([#4783](https://github.com/devswha/ovis/pull/4783))
+- On a phone, a pane picked from a split tab's list while you were typing takes the typing: its field
+  is focused, so the keyboard comes back on the pane now shown. Before, the focus stayed on the list's
+  button and the keyboard stayed down until you tapped the field again.
+  ([#4145](https://github.com/devswha/ovis/pull/4145) by @truth0530)
+- A JPEG or HEIC photo is shrunk to at most 2048 pixels a side before it uploads, so it uploads
+  much faster, without its location, device and date. If the browser cannot redraw a JPEG but
+  can read its markers, only JFIF, its color profile and valid orientation are kept alongside
+  the image. If neither works, or a HEIC cannot be redrawn, the original file is sent unchanged.
+  ([#4738](https://github.com/devswha/ovis/pull/4738) by @Danipulok)
+- On Chromium, later phone sheets clear their entries even when the browser finished an earlier
+  sheet's Back without notifying Ovis.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- A phone sheet no longer overwrites another pane's address when its return from Back fails.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- Widening Settings with a confirmation open keeps the confirmation and the current Settings page.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- OmO's permission dialog shows as a card with its own options on herdr-core, where it showed
+  only as a generic "Waiting for input" card.
+  ([#4536](https://github.com/devswha/ovis/pull/4536))
+- A chat message to Pi with pasted tabs (text copied from a table) no longer leaves a second bubble
+  waiting under the sent one: Pi records a tab as four spaces, and the bubble now matches it.
+  ([#4333](https://github.com/devswha/ovis/pull/4333) by @ricardofelixb)
+- A message sent to Pi that Pi recorded with different text (a notice typed into its box before
+  Enter, pasted tabs, a trailing backslash) no longer leaves it and every later message in that chat
+  on "waiting for transcript": a plain send whose text no record has takes the next new record.
+  ([#4374](https://github.com/devswha/ovis/pull/4374) by @ricardofelixb)
+- With pi-powerline-footer, a chat send to Pi while it works no longer joins text already typed in
+  Pi's input box: the box is recognized with the turn's spinner in its border, so the send waits
+  with the usual notice.
+  ([#4334](https://github.com/devswha/ovis/pull/4334) by @ricardofelixb)
+- System dictation and IME commits that bypass React's change handler stay in the Chat draft
+  and the Terminal input line.
+  ([#4456](https://github.com/devswha/ovis/pull/4456) by @yulong-ge)
+- Live terminals no longer fall back to a mirrored view when the PC's Node takes more than 3 seconds
+  to answer its first start (a cold disk right after boot) and the Rust PTY host is not there.
+  ([#4756](https://github.com/devswha/ovis/pull/4756))
+- A workspace drag queued behind a failed move can recover the order after the PC restarts.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- Relay and direct LAN uploads larger than 3 MiB (such as phone camera photos over ~2.3 MB whose
+  JSON request body arrives as one chunk) no longer fail with `resource_exhausted` / "Relay request
+  failed": `HttpStream.sendBody` now slices each chunk to one `HTTP_DATA` frame at a time (#4476).
+  ([#4479](https://github.com/devswha/ovis/pull/4479))
+- A phone that keeps reconnecting to a PC no longer says "Reconnecting…" forever: after ten seconds the header
+  says "Turn on Ovis on the PC" when the relay has nobody there for it, or "Can't reach the PC" when no relay
+  answers, and goes on reconnecting.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A signed-in device that a PC of its account does not let in, and never let in (a sign-in the
+  account does not count yet, such as one without two-step), is offered the PC's join instead of
+  being told it was removed from that PC.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- **Ask again** on the line that says a device was removed from a PC asks that PC to let it join,
+  at once. It used to open the PC by the account's key again, which brought the same line back.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- The join a sign-in's launch asked, refused by the PC before anybody was asked (a PC not in the
+  account yet, or one paused after too many tries), says the PC cannot take this device yet,
+  rather than that it was not allowed.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- The app reconnects to a PC through the relay at once when it comes back from the background,
+  instead of waiting a second or more for a connection attempt that was frozen in the background,
+  and that attempt no longer moves the connection to the other relay. The app's own connection
+  then reopens as soon as the relay is back, rather than after its retry wait.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Reopening the app on a phone connected through the relay no longer shows a red "Relay carrier is
+  disconnected" card while it reconnects: the last screen stays as it was, the header says
+  Reconnecting… in grey only when reconnecting takes longer than a second, and a translated "Can't
+  reach the PC" card appears only after ten seconds of failed reconnecting.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- The PC's server log names a relay session whose device went away (a reload, the app put away, the
+  network gone) `carrier_lost`, not `internal_error`: nothing failed on the PC, and `internal_error`
+  is left to a session the PC itself could not go on with.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A PC removed from an account with **I didn't add this** no longer keeps opening for that account's
+  devices. Before it lets one in, the PC asks the account service whether its own add still stands,
+  and it leaves the account when that add is gone or was replaced. One answer is used for at most
+  60 seconds, so a removal refuses new sign-ins within a minute.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- When a PC cannot reach the account service to ask, the device says so and keeps its key, instead
+  of reading the refusal as its own removal.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- On this PC's own page, adding it to an account that still shows its earlier add as complete works
+  again.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- After an hour in which a PC could not confirm its account, the account's devices are signed out of
+  it until it can, also those another device of the account approved. Devices paired with the PC
+  itself keep working.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A PC removed from an account is no longer put back by a device that still has it paired: opening
+  it adds nothing to the account, and the PC joins an account again only when it is added at the PC
+  itself.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- When a PC leaves an account, a phone that was paired with the PC's own QR code and then joined the
+  account with the same key keeps its own access to the PC.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A device that an account's removal of a PC cut off can join again with the number approved at the
+  PC after the PC was restarted, where the PC used to turn it away although its owner pressed
+  Approve.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A phone that is already paired with a PC can put that PC back in its account by scanning the PC's
+  QR code. The scan used to end with the phone told it was removed, and without the pairing it had.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- A device of the account that opens a PC which left the account is told to add the PC to the
+  account again, and keeps its key. It used to be told that it was removed from the PC.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- Adding this PC with a sign-in that has no two-step sign-in now says so and what works instead; it
+  no longer offers **Sign in again**, which could not help, and a second refused press says why.
+  ([#4435](https://github.com/devswha/ovis/pull/4435))
+- When the phone app reaches a PC directly over its Tailscale address instead of through the relay,
+  the header's connection mark now says **Tailscale** ("Directly over Tailscale, not through the
+  relay") instead of the Wi-Fi mark and "direct", which read as Wi-Fi on mobile data.
+  ([#4507](https://github.com/devswha/ovis/pull/4507))
+- Safari's terminal sends ordinary iPhone and iPad keyboard input immediately. Dictation
+  revisions and their continuations stay in the editor until commit, then correct only the
+  affected text already sent.
+  ([#4772](https://github.com/devswha/ovis/pull/4772))
+- A failed repair of the read receipts file no longer removes it from its original location.
+  ([#4574](https://github.com/devswha/ovis/pull/4574) by @liumoon)
+- Read receipts saved while the server stops are written in one go, still mark the terminal read in the Herdr app, and a busy server asks the browser to send them again instead of dropping them.
+  ([#4574](https://github.com/devswha/ovis/pull/4574) by @liumoon)
+- Signing in on Settings → Devices and PCs → Add a connection to the account this PC is already in
+  no longer closes Settings: the sheet closes and Settings shows the account and its PCs. A sign-in
+  that the setup checklist's Connect your phone started still goes on to the main screen.
+  ([#4510](https://github.com/devswha/ovis/pull/4510))
+- Compact sidebar workspace rows now hide the `⋯` menu button while the inline rename field is open
+  so it no longer covers the end of the input, drop the `2.5em` minimum width on short branch names,
+  and keep the branch tail visible while the row menu is open (#3455).
+  ([#4469](https://github.com/devswha/ovis/pull/4469))
+- One-line agent rows with the context ring enabled now keep the hover `⋯` button beside the ring
+  instead of covering it, and use a `mask-image` fade on the text so forced-colors mode does not
+  strip the fade behind `⋯` (#3455).
+  ([#4469](https://github.com/devswha/ovis/pull/4469))
+- An agent's helper (an ACP child that finished, for one) no longer drops into the folded
+  "+N resting" line while the agent that started it still works: the family stays together, above
+  the line while any of it is busy.
+  ([#4675](https://github.com/devswha/ovis/pull/4675))
+- ovis.sh no longer says the app has "no analytics": a new FAQ answer says the Ovis server sends
+  anonymous usage counts by default, what they hold and never hold, and how to turn them off, and
+  the privacy policy's summary matches it.
+  ([#4638](https://github.com/devswha/ovis/pull/4638))
+- A slow phone that is the only one viewing a pane on herdr-core no longer loses its terminal
+  ("reopen the pane") when an agent prints a large burst of Korean or emoji text: it may now hold
+  the pane's output paused for up to 60 s while it catches up, instead of 10 s.
+  ([#4662](https://github.com/devswha/ovis/pull/4662))
+- Adding a PC over SSH from a PC's window asks to sign in again at once when that window's sign-in
+  is too old for an add (more than nine minutes, with no key of its own to prove it), instead of
+  saying "Adding it to your account…" while the account service is asked first.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- A PC added to your account over SSH (Add PC with "Add it to my account") now turns its Ovis relay
+  on and waits for it to come online, as `ovis add` does, so your phone can open it. The dialog says
+  "Added" only once its relay is online; otherwise it says the PC is in your account but its relay
+  is not online yet, and to run `ovis status` there. Adding a PC that is already in your account
+  again leaves a relay you turned off there off, and says so.
+  ([#4542](https://github.com/devswha/ovis/pull/4542))
+- When the account service refuses Add PC's account add because your sign-in is too old, the dialog
+  now offers Sign in again in place, and the add goes on by itself without typing the host again.
+  ([#4542](https://github.com/devswha/ovis/pull/4542))
+- A PC that is only listed in your account (an add that stopped at the sign-in) no longer shows as
+  "In your account" in Settings → Devices and PCs or in Add a connection's relay tab: Settings says
+  "Waiting to be added", and the relay tab keeps Add on its row, which adds the PC already saved here
+  instead of saving it a second time.
+  ([#4542](https://github.com/devswha/ovis/pull/4542))
+- The "Machine offline" messages on a phone now name a relay turned off on the PC as a cause, next to
+  the PC being off.
+  ([#4542](https://github.com/devswha/ovis/pull/4542))
+- Switching tabs no longer flashes a chat and scrolls it from the oldest message to the newest:
+  a pane holds the frame it already has and a tab switch appends the presented ones instead of
+  reordering the frames already mounted, so React moves none of them and the `scrollTop` of what a
+  moved frame scrolled is no longer reset to 0. A split inserts its pane at the new pane's place
+  without moving a sibling, and an explicit swap still reorders the two frames so Tab follows the
+  left-to-right order, moving no frame of another tab.
+  ([#4155](https://github.com/devswha/ovis/pull/4155) by @Shunamxiao)
+- When an Ovis server stops partway through turning usage counts off, and another server shares
+  its state folder, a browser tab that missed the off can no longer get settings from before
+  the off sent with the next install or update event.
+  ([#4767](https://github.com/devswha/ovis/pull/4767))
+- Back from Chat to the terminal of a herdr-core pane that another device shows at another size,
+  the terminal now lands on its newest rows and follows new output, instead of stopping a few
+  rows above them and drifting further up with each switch.
+  ([#4688](https://github.com/devswha/ovis/pull/4688))
+- Dragging a workspace row on a touch screen measures the list once per animation frame; while the
+  list scrolled at its top or bottom edge, it was measured twice in each frame.
+  ([#4152](https://github.com/devswha/ovis/pull/4152) by @pt-act)
+- `ovis tui` no longer stays frozen after a quick `fg`: when its job was stopped from the shell, the
+  shell could report it stopped before the screen had stopped, and an `fg` typed at once was lost.
+  ([#4752](https://github.com/devswha/ovis/pull/4752))
+- A refused jump to a zoom-covered pane no longer changes the terminal screen's last-pane history.
+  ([#4725](https://github.com/devswha/ovis/pull/4725))
+- `ovis tui` finds the core named in herdr's plugin settings, honors the desktop app's custom
+  session, and keeps relative socket paths tied to the folder where the command was run.
+  ([#4725](https://github.com/devswha/ovis/pull/4725))
+- A core started by `ovis tui` over SSH no longer passes the forwarded X display to later panes.
+  ([#4725](https://github.com/devswha/ovis/pull/4725))
+- The desktop `ovis` command no longer uses a remembered port after its app's server stops.
+  ([#4725](https://github.com/devswha/ovis/pull/4725))
+- `ovis tui` stops with its job again on a busy machine: when the shell stopped the job, the screen
+  could read its launcher as still running in the moment before it stopped, and then stayed running
+  in the stopped job instead of stopping with it.
+  ([#4776](https://github.com/devswha/ovis/pull/4776))
+- The X on an unconfirmed message dismisses only its saved display copy, including while offline.
+  Exact dismissed IDs stay hidden after reconnecting or reloading; no pending input is cancelled
+  or resent, and uncertain delivery is not treated as confirmation. When this connection still holds
+  the message, the PC also drops its unconfirmed record, so the pane takes queued messages again,
+  and dismissing a copy in another tab never hides the message from the tab that still holds it.
+  ([#4176](https://github.com/devswha/ovis/pull/4176) by @odfalik)
+  ([#4477](https://github.com/devswha/ovis/pull/4477))
+- A device the account just let in, opening a PC (in an account with no signed list) that has not
+  read it yet, is told the PC is checking the account and asks again, instead of being refused
+  until the PC's next read. Once a read finished without the device, it is refused as before.
+  ([#4735](https://github.com/devswha/ovis/pull/4735))
+- Delete worktree checkout… on a herdr-core PC deletes only the checkout its confirmation named: when
+  the workspace has moved to another checkout since, or one was added again at that folder, the delete
+  is refused and nothing is removed.
+  ([#4766](https://github.com/devswha/ovis/pull/4766))
+
+### Maintenance
+- Tests: the in-memory account service answers the signed list's routes (the genesis, the log, wraps,
+  placing entries at the head, claims and posts) on the accounts, sign-ins and PCs it already holds,
+  and lies on request (an injected entry, a withheld tail, a fork, a wrong head, a flipped byte) so
+  that tests can show a member is not fooled.
+  ([#4582](https://github.com/devswha/ovis/pull/4582))
+- Tests: the in-memory account service does what a signed list adds there: it links a device's
+  member key to its sign-in, lets a device another member allowed into an older PC's snapshot at
+  once, signs out a device that is put out, makes a list's invite the service's own, takes wraps
+  with no entry, and refuses a one-press admission for an account that keeps a list. It also takes
+  the one-request move of an account onto its list, and can fake such a move, withhold an answer
+  or list a removed key again.
+  ([#4608](https://github.com/devswha/ovis/pull/4608))
+- Tests: the in-memory account service takes a PC's post of its keys with the plain invite it
+  joined by and that line's proof, refuses one the list does not hold or that does not verify, and
+  shows both to the account's devices. A PC completes its listing on its own mailbox pull, as the
+  service allows, so a PC of an account that keeps a list can finish its add.
+  ([#4646](https://github.com/devswha/ovis/pull/4646))
+- The server can run an agent over ACP under a keeper program (`ovis-acp-keeper`) in a herdr-core
+  terminal, show its permission requests as approval cards, and pick the session up again after a
+  restart. Nothing starts such an agent yet; the keeper ships beside the Rust PTY host.
+  ([#4573](https://github.com/devswha/ovis/pull/4573))
+- `bun run build:web` puts the shell into the Android build (`OVIS_APP_SHELL_DIR` names the
+  dist-shell to carry, else it is built from the checkout). `OVIS_APP_SHELL=hosted`, the default
+  with `OVIS_APP_URL`, loads it from the network as before, for a preview app; Gradle refuses to
+  package that as the store app or as an app bundle.
+  ([#4558](https://github.com/devswha/ovis/pull/4558))
+- The oldest client a PC supports is one constant, `MIN_SUPPORTED_CLIENT_VERSION`, and a test keeps it
+  at or below a client both app stores have carried for 14 days (`server/relay/store-app-versions.json`).
+  `scripts/relay-client-skew-regression.ts`, in the browser lane, runs an older release's client against this server.
+  ([#4557](https://github.com/devswha/ovis/pull/4557))
+- `OVIS_APP_HOME=bundled` at `bun run build:web` builds a phone app whose first screen is its own
+  Connect a PC page, as before.
+  ([#4490](https://github.com/devswha/ovis/pull/4490))
+- Panes no longer each ask the server for this device's role when they open; they use the role the
+  app already knows.
+  ([#4472](https://github.com/devswha/ovis/pull/4472))
+- CI: what a pull request changed is read from the run's own merge commit, not from the base branch as
+  the pull request last saw it, so the files of pull requests merged in between no longer keep its
+  docs-only and browser-job skips from applying.
+  ([#4447](https://github.com/devswha/ovis/pull/4447))
+- CI: a pull request that changes the desktop app runs the app's unit tests, its type check and its
+  build on Linux x64 and Windows x64 instead of all five builds. The five builds run every day on
+  main, at a release, and for a pull request that changes the build workflow itself.
+  ([#4449](https://github.com/devswha/ovis/pull/4449))
+- A pull request that changes only server or shared code builds and smoke-tests the remote bundle on
+  Linux x64 and Windows; the Linux arm64 and macOS bundles are built for a pull request that changes
+  the bundle or PTY host builds, the lockfile, the integrations' installers or the server's PTY and
+  macOS code, and always for a `remote-v*` tag.
+  ([#4433](https://github.com/devswha/ovis/pull/4433))
+- The SSH job of the remote bundles fails on a GitHub-hosted runner without `sudo` or Docker instead
+  of passing with the password checks skipped.
+  ([#4433](https://github.com/devswha/ovis/pull/4433))
+- CI's Fast checks and Integration tests can prefer the fastest self-hosted machine's own label
+  (`CI_FAST_SELF_HOSTED_LABELS`, `CI_INTEGRATION_SELF_HOSTED_LABELS`) and fall back to the shared
+  pool while its queue is long or it looks offline. herdr-core live contract runs GitHub-hosted
+  unless `CI_HC_LIVE_LABELS` moves it back.
+  ([#4745](https://github.com/devswha/ovis/pull/4745))
+- A pull request's Remote PC bundles run takes two GitHub-hosted runners instead of four: its
+  Linux job also assembles the Windows bundle and runs the SSH checks on the bundle it built, and
+  a change to the server's unit tests or notes alone no longer starts it. A tag or a manual run
+  keeps every job as before.
+  ([#4748](https://github.com/devswha/ovis/pull/4748))
+- CI's runner route reads the Actions API's queued and running jobs once for the Linux, Rust PTY
+  host and Native Windows install routes, instead of a second full read for winvm's jobs.
+  ([#4742](https://github.com/devswha/ovis/pull/4742))
+- A pull request that changes only the server (its fixtures aside, beside paths that cannot reach
+  the browser jobs) runs Browser regression without the demo scripts that load no file of the
+  server: they check the static demo build, which no server change reaches. Every other pull
+  request, and every push, manual run and release validation, runs them all as before.
+  ([#4744](https://github.com/devswha/ovis/pull/4744))
+- A pull request whose changes cannot reach the browser jobs (unit tests, the terminal client, the
+  phone and native apps' own folders, the push worker, the site, the installers, the runner
+  launcher, another workflow, changelog fragments) skips the Browser regression jobs; "Integration
+  and browser" then passes on the integration tests. Any other path, and every push to `main`, runs
+  them as before.
+  ([#4441](https://github.com/devswha/ovis/pull/4441))
+- A pull request that changes only the client (`src/` but the account and relay code the `ovis`
+  command shares, `public/`, `index.html`, changelog fragments) skips the herdr-core live contract,
+  Rust PTY host and Native macOS session identity jobs, none of whose tests loads those files. Any
+  other path, and every push to `main`, Release and manual run, runs them as before.
+  ([#4747](https://github.com/devswha/ovis/pull/4747))
+- CI: a draft pull request's Native Windows install, which fails at its first step without running a
+  test, no longer takes the maintainer's Windows VM for a whole round: it stays on GitHub's runner.
+  ([#4443](https://github.com/devswha/ovis/pull/4443))
+- The loopback Pages server the browser scripts serve the hosted shell with now follows Pages' own
+  html handling (its `.html` redirects, and the rules it ignores), and
+  `scripts/pages-dev-check.ts` checks the built shell under `wrangler pages dev`.
+  ([#4564](https://github.com/devswha/ovis/pull/4564))
+- `bun run build:web` puts the shell into the iOS build too (the same `app/bundled-shell` the
+  Android build takes). `OVIS_APP_SHELL=hosted`, the default with `OVIS_APP_URL`, loads it from the
+  network as before, for a preview app; the Xcode build refuses to archive that as `sh.ovis.app`.
+  ([#4563](https://github.com/devswha/ovis/pull/4563))
+- Five checks that failed on a loaded CI runner now wait for what they check: the account card
+  tests wait for the press's work to finish, two demo browser checks hold the demo's opening turn,
+  and the prompt card check times the quick re-read at the server instead of the whole page.
+  ([#4698](https://github.com/devswha/ovis/pull/4698))
+- Keep the demo's finish notification from intercepting the workspace reorder regression's
+  long presses.
+  ([#4724](https://github.com/devswha/ovis/pull/4724))
+- The terminal screen's job-control test now cleans up its launcher and screen, even on failure.
+  ([#4725](https://github.com/devswha/ovis/pull/4725))
+
 ## [0.5.9] - 2026-11-21
 
 ### Added
@@ -12145,7 +15231,13 @@ First public version.
 - Installable PWA, a mobile key bar, web push alerts and optional token auth.
 - Distribution as a herdr plugin.
 
-[Unreleased]: https://github.com/devswha/ovis/compare/v0.5.9...HEAD
+[Unreleased]: https://github.com/devswha/ovis/compare/v0.5.15...HEAD
+[0.5.15]: https://github.com/devswha/ovis/compare/v0.5.14...v0.5.15
+[0.5.14]: https://github.com/devswha/ovis/compare/v0.5.13...v0.5.14
+[0.5.13]: https://github.com/devswha/ovis/compare/v0.5.12...v0.5.13
+[0.5.12]: https://github.com/devswha/ovis/compare/v0.5.11...v0.5.12
+[0.5.11]: https://github.com/devswha/ovis/compare/v0.5.10...v0.5.11
+[0.5.10]: https://github.com/devswha/ovis/compare/v0.5.9...v0.5.10
 [0.5.9]: https://github.com/devswha/ovis/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/devswha/ovis/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/devswha/ovis/compare/v0.5.6...v0.5.7

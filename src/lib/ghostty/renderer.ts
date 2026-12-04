@@ -12,6 +12,9 @@ const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => (c === "&"
 
 /** Nerd Font icons and the like, which a font means to fill one cell (terminalGlyphs.ts oversizedIcon) */
 const PRIVATE_USE = /[\ue000-\uf8ff\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}]/u;
+/** Kitty graphics Unicode placeholder (U+10EEEE + row/col diacritics); drawn by the image layer, not as text */
+const KITTY_PLACEHOLDER = "\u{10eeee}";
+const isKittyPlaceholder = (glyph: string): boolean => glyph.startsWith(KITTY_PLACEHOLDER);
 /** Powerline's separators run from the top of the row to the bottom: made smaller, a prompt's coloured segments would not join, so they are only narrowed */
 const POWERLINE = /^[\ue0b0-\ue0d7]$/u;
 /** Powerline glyphs drawn in their own colour whatever the contrast (xterm's isPowerlineGlyph) */
@@ -25,7 +28,7 @@ const DEFAULT_ANSI = ["#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#7
   "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec"];
 
 export interface RendererTheme {
-  foreground?: string; background?: string; cursor?: string; selectionBackground?: string;
+  foreground?: string; background?: string; cursor?: string; cursorAccent?: string; selectionBackground?: string;
   black?: string; red?: string; green?: string; yellow?: string; blue?: string; magenta?: string; cyan?: string; white?: string;
   brightBlack?: string; brightRed?: string; brightGreen?: string; brightYellow?: string; brightBlue?: string; brightMagenta?: string; brightCyan?: string; brightWhite?: string;
 }
@@ -73,6 +76,11 @@ export interface RowsRenderer {
   draw(selection: RowSelection, atBottom: boolean, announceNew: boolean): boolean;
   /** draws rows whose selected columns changed, the text being the same */
   redrawSelection(selection: RowSelection): void;
+  /**
+   * moves the drawing down `pixels` (under a row), showing that much of the row over the view's first: `above`, or the
+   * one given last when it is left out
+   */
+  shift(pixels: number, above?: GhosttyRun[] | null): void;
   dispose(): void;
 }
 
@@ -87,11 +95,17 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   above.className = "ghostty-images is-above";
   const cursor = document.createElement("div");
   cursor.className = "ghostty-cursor";
+  const edge = document.createElement("div");
+  edge.className = "ghostty-edge";
+  edge.hidden = true;
+  let edgeRuns: GhosttyRun[] | null = null;
+  let edgeHtml = "";
   for (const decoration of [below, above, cursor]) decoration.setAttribute("aria-hidden", "true");
   const announcer = document.createElement("div");
   announcer.className = "visually-hidden";
   announcer.setAttribute("aria-live", "polite");
-  layer.append(below, text, above, cursor, announcer);
+  // the row over the first sits beside the rows, not among them: the grid's rows are the text's children
+  layer.append(below, text, above, cursor, announcer, edge);
   screen.append(layer);
 
   let cols = 0;
@@ -242,19 +256,26 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     return `<span style="${(leaves ? box : [...box, ...glyph]).join(";")}">${body}</span>`;
   };
 
+  // a placeholder cell is drawn as a blank cell of its style (inverse and selection included), undecorated: the image
+  // layer paints the placement
+  const placeholderHtml = (run: GhosttyRun, selected: boolean): string =>
+    pieceHtml({ ...run, flags: run.flags & ~(STYLE_UNDERLINE_MASK | STYLE_STRIKE), cells: run.cells.map((cell) => ({ ...cell, text: " " })) }, selected);
+
   const runHtml = (run: GhosttyRun, selected: readonly [number, number] | null): string => {
-    if (!selected) return pieceHtml(run, false);
-    const pieces: { run: GhosttyRun; inside: boolean }[] = [];
+    const hasPlaceholder = run.cells.some((cell) => isKittyPlaceholder(cell.text));
+    if (!selected && !hasPlaceholder) return pieceHtml(run, false);
+    const pieces: { run: GhosttyRun; inside: boolean; placeholder: boolean }[] = [];
     let x = run.x;
     for (const cell of run.cells) {
       // a wide cell is selected by its first column alone, as a copy takes it
-      const inside = x >= selected[0] && x < selected[1];
+      const inside = selected !== null && x >= selected[0] && x < selected[1];
+      const placeholder = isKittyPlaceholder(cell.text);
       const last = pieces.at(-1);
-      if (last?.inside === inside) last.run.cells.push(cell);
-      else pieces.push({ run: { ...run, x, cells: [cell] }, inside });
+      if (last && last.inside === inside && last.placeholder === placeholder) last.run.cells.push(cell);
+      else pieces.push({ run: { ...run, x, cells: [cell] }, inside, placeholder });
       x += cell.wide ? 2 : 1;
     }
-    return pieces.map((piece) => pieceHtml(piece.run, piece.inside)).join("");
+    return pieces.map((piece) => (piece.placeholder ? placeholderHtml(piece.run, piece.inside) : pieceHtml(piece.run, piece.inside))).join("");
   };
 
   const paintRow = (y: number, runs: GhosttyRun[], selection: RowSelection): boolean => {
@@ -270,6 +291,10 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     return true;
   };
   let lastSelection: RowSelection = () => null;
+  const paintEdge = (): void => {
+    const html = edgeRuns ? edgeRuns.map((run) => runHtml(run, null)).join("") : "";
+    if (html !== edgeHtml) { edge.innerHTML = html; edgeHtml = html; }
+  };
   const redrawRows = (): void => { rowRuns.forEach((runs, y) => paintRow(y, runs, lastSelection)); };
 
   const picture = (image: GhosttyImage): HTMLCanvasElement | null => {
@@ -334,6 +359,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (cellW > 0) measureLetterSpacing();
       rowHtml = [];
       redrawRows();
+      paintEdge();
     },
     draw(selection, atBottom, announceNew) {
       lastSelection = selection;
@@ -341,7 +367,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
         if (!rowEls[y]) return;
         rowRuns[y] = runs;
         if (!paintRow(y, runs, selection)) return;
-        rowText[y] = runs.map((run) => run.cells.map((cell) => cell.text).join("")).join("").trimEnd();
+        rowText[y] = runs.map((run) => run.cells.map((cell) => (isKittyPlaceholder(cell.text) ? " " : cell.text)).join("")).join("").trimEnd();
       });
       rowRuns.forEach((runs, y) => { if (rowSelected[y] !== String(selection(y))) paintRow(y, runs, selection); });
       // lines are told from the screen at the bottom, the one a program writes to: a view scrolled back holds a
@@ -366,6 +392,15 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     redrawSelection(selection) {
       lastSelection = selection;
       rowRuns.forEach((runs, y) => { if (rowSelected[y] !== String(selection(y))) paintRow(y, runs, selection); });
+    },
+    shift(pixels, rowAbove) {
+      if (rowAbove !== undefined) {
+        edgeRuns = rowAbove;
+        paintEdge();
+      }
+      edge.hidden = pixels === 0 || edgeHtml === "";
+      const transform = pixels > 0 ? `translateY(${pixels}px)` : "";
+      for (const part of [below, edge, text, above, cursor]) part.style.transform = transform;
     },
     dispose() {
       lateFaces.stop();

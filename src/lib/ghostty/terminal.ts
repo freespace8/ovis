@@ -1,8 +1,7 @@
 // allow: SIZE_OK - the terminal's facade keeps the write pipeline, the view and the events one object shares.
 /**
- * A terminal without xterm.js: libghostty parses and draws, our input layer (../terminalInput) takes keys, IME, paste,
- * focus and mouse reports, and our selection and links (../terminalSelection) take the pointer. It answers the part of
- * xterm.js's Terminal API the app calls, under the same names, so the mount (useTerminalMount.ts) drives either one.
+ * libghostty parses and draws, our input layer (../terminalInput) takes keys, IME, paste,
+ * focus and mouse reports, and our selection and links (../terminalSelection) take the pointer. The mount (useTerminalMount.ts) drives it.
  *
  * The view is one number, `fromBottom`: the rows it sits above the newest. 0 follows output, whatever resizes, reflows
  * or hidden repaints come; only the user's own scroll (wheel, swipe, page keys, a find) moves it off the bottom, and
@@ -12,6 +11,8 @@ import { TerminalInput, type TerminalInputModes, type TextAreaViewportBounds } f
 import { createLinkifier, createSelection, type ILinkProvider, type Linkifier, type LinkUnderline, type Selection } from "../terminalSelection/index.ts";
 import { holdScreenRows, type ScreenRows } from "../terminalScreen.ts";
 import { requestShownFrame } from "../shownFrame.ts";
+import { fitCompositionView } from "../terminalGlyphs.ts";
+import { wheelPansGrid } from "../terminalWheel.ts";
 import type { PictureLimits } from "../itermPictures.ts";
 import { GHOSTTY_DREW_EVENT, GHOSTTY_VIEW_EVENT, VIEW_MOVED_EVENT, ownView } from "./viewMoved.ts";
 import { ghosttyRows } from "./screenRows.ts";
@@ -21,15 +22,9 @@ import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from ".
 import { createRowsRenderer, themeColors, type RendererTheme, type RowsRenderer } from "./renderer.ts";
 import { GhosttyVt, rgb } from "./vt.ts";
 
-/** "ghostty" or "xterm": which terminal this browser makes for a pane, over the default (xterm until the switch is made) */
-export const TERMINAL_ENGINE_KEY = "ovis:terminal-engine";
-
-/** whether panes are made as GhosttyTerminal, without xterm.js; a browser that refuses storage keeps the default */
-export function ownTerminalEngine(): boolean {
-  try { return globalThis.localStorage?.getItem(TERMINAL_ENGINE_KEY) === "ghostty"; } catch { return false; }
-}
-
 export interface Disposable { dispose(): void }
+/** what the mount sizes the grid with: the grid the element's parent fits, and fitting it (xterm's fit addon's two calls) */
+export interface GhosttyFit { fit(): void; proposeDimensions(): { cols: number; rows: number } | undefined }
 type Listener<T> = (value: T) => void;
 
 class Emitter<T> {
@@ -55,15 +50,13 @@ export interface GhosttyTerminalOptions {
   disableStdin: boolean;
   wordSeparator: string;
   macOptionClickForcesSelection: boolean;
-  /** what CSI 14/16/18 t may report: kept for the mount's picture settings, which read it */
-  windowOptions: Record<string, boolean>;
   cursorStyle?: "block" | "underline" | "bar";
   cursorBlink?: boolean;
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
   fontFamily: "monospace", fontSize: 13, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
-  disableStdin: false, wordSeparator: " ()[]{}',\"`", macOptionClickForcesSelection: false, windowOptions: {},
+  disableStdin: false, wordSeparator: " ()[]{}',\"`", macOptionClickForcesSelection: false,
 };
 
 /** the rows the app reads, as xterm's buffer gives them, with the screen up now */
@@ -84,6 +77,24 @@ const TRACKING_NAME = { none: "none", x10: "x10", normal: "vt200", button: "drag
 const WRITE_BUDGET_MS = 12;
 /** how long a synchronized update may hold the screen before it is shown anyway (xterm's limit) */
 const SYNC_HOLD_MS = 1000;
+/** a scroll that goes further than this many rows at once (a mouse wheel's notch) glides there over a few frames */
+const GLIDE_PAST_ROWS = 3;
+/** the part of a glide left after each 60 Hz frame */
+const GLIDE_KEEP = 0.6;
+/** how long after the last scroll a view left part of a row down glides to the nearest whole row */
+const SETTLE_MS = 140;
+/** how many times in a row a terminal starts over with a new engine before it gives up */
+const MAX_RESTARTS = 3;
+const RESTART_DELAY_MS = 500;
+/** an engine that drew this long without failing counts as well again: a later failure has every restart again */
+const RESTARTS_FORGOTTEN_MS = 60_000;
+
+/**
+ * told on the pane's host when libghostty stopped drawing a terminal (ghostty/terminal.ts): `restarting` once a new engine
+ * is in and the pane should be drawn again, or not when the terminal gave up
+ */
+export const TERMINAL_FAILED_EVENT = "ovis-terminal-failed";
+export interface TerminalFailure { readonly error: unknown; readonly restarting: boolean }
 
 interface Pending { readonly data: string | Uint8Array; readonly callback: (() => void) | undefined }
 
@@ -92,11 +103,26 @@ export class GhosttyTerminal {
   textarea: HTMLTextAreaElement | undefined;
   readonly options: GhosttyTerminalOptions;
   readonly parser = new ParserHooks();
-  readonly unicode = { activeVersion: "15-graphemes", register: (): void => {} };
   cols: number;
   rows: number;
+  private pictureCaps: PictureLimits | null = null;
   /** the limits pictures are drawn within, or null with pictures off (the mount's Settings choice) */
-  pictureLimits: PictureLimits | null = null;
+  get pictureLimits(): PictureLimits | null { return this.pictureCaps; }
+  /** turned off, the pictures drawn go (Kitty's delete-all, given to the engine alone, never to the program) */
+  set pictureLimits(limits: PictureLimits | null) {
+    const off = limits === null && this.pictureCaps !== null;
+    this.pictureCaps = limits;
+    if (!off || !this.vt) return;
+    this.clearPictures = true;
+    this.clearPicturesBetweenSequences();
+  }
+
+  private clearPicturesBetweenSequences(): void {
+    if (!this.clearPictures || !this.vt || !this.stream.idle()) return;
+    this.clearPictures = false;
+    try { this.vt.write("\x1b_Ga=d,d=A\x1b\\"); } catch (error) { this.fail(error); }
+    this.schedule();
+  }
   /**
    * Whether the output being parsed now is the program's live output, which libghostty may answer. The mount says no
    * for a replay of earlier output, a hidden tab's view and output of a pane it left: their questions were answered
@@ -132,6 +158,10 @@ export class GhosttyTerminal {
   private selectionLayer: HTMLElement | undefined;
   private drawnSelectionKey = "";
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  private restarts = 0;
+  private broken = false;
+  /** the pictures were turned off inside a sequence: they are cleared once the stream is between sequences */
+  private clearPictures = false;
   private readonly earlyLinks: { provider: ILinkProvider; registered: Disposable | null }[] = [];
   private vt: GhosttyVt | null = null;
   private renderer: RowsRenderer | null = null;
@@ -144,12 +174,20 @@ export class GhosttyTerminal {
   private decoder = new TextDecoder();
   private readonly stream = hookedStream(this.parser, (text) => this.vt?.write(text));
   private readonly pictures = itermPictureWriter(
-    () => this.pictureLimits,
+    () => this.pictureCaps,
     () => ({ cols: this.cols, rows: this.rows, cellW: this.dims?.cell.width ?? 0, cellH: this.dims?.cell.height ?? 0 }),
     () => rgb(themeColors(this.options.theme).background) ?? [0, 0, 0],
   );
   private dims: CellDimensions | null = null;
   private fromBottom = 0;
+  /** pixels the view sits further up than `fromBottom`, under one row: a trackpad or a swipe scrolls between rows */
+  private subRow = 0;
+  /** the view the row drawn over the first was read for (renderer.shift), or null */
+  private edgeFor: number | null = null;
+  /** pixels a glide has yet to scroll, toward the bottom when positive */
+  private glideLeft = 0;
+  private cancelGlide: (() => void) | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   /** the kept row the view showed first after the last write, while it is scrolled back */
   private viewTop: number | null = null;
   private cancelFrame: (() => void) | null = null;
@@ -253,6 +291,14 @@ export class GhosttyTerminal {
     this.cleanups.push(
       selection.onSelectionChange(() => this.onSelectionChangeEmitter.fire()),
       selection.onRedraw(() => this.schedule()),
+      // Linux's primary selection: the selected text is put in the textarea, focused and selected, as xterm does
+      selection.onLinuxMouseSelection((text) => {
+        const textarea = this.textarea;
+        if (!textarea) return;
+        textarea.value = text;
+        textarea.focus();
+        textarea.select();
+      }),
     );
     const input = new TerminalInput({
       element, screen,
@@ -273,6 +319,8 @@ export class GhosttyTerminal {
     });
     this.inputLayer = input;
     this.textarea = input.textarea;
+    const view = screen.querySelector<HTMLElement>(".composition-view");
+    if (view) this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
     input.disableStdin = this.options.disableStdin;
     this.cleanups.push(
       input.onData((data) => this.onDataEmitter.fire(data)).dispose,
@@ -297,19 +345,18 @@ export class GhosttyTerminal {
     this.underline = underline;
     this.cleanups.push(linkifier.onUnderlineChange((range) => this.drawUnderline(range)));
 
-    // a wheel over history this terminal keeps scrolls its view, a line a line or the pixels of one row; the input
+    // a wheel over history this terminal keeps scrolls its view by its pixels, a line the height of a row; the input
     // layer turns it into a report or arrow keys where the program reads the mouse or its screen keeps no history
-    let wheelPixels = 0;
     const onWheel = (event: WheelEvent): void => {
-      if (this.disposed || this.options.scrollback === 0 || this.vt?.alternate() !== false || this.modes.mouseTrackingMode !== "none") return;
+      // a wheel that pans a grid wider than the screen (terminalWheel.ts) moves only that
+      if (this.disposed || wheelPansGrid(event) || this.options.scrollback === 0 || this.vt?.alternate() !== false || this.modes.mouseTrackingMode !== "none") return;
       const cellH = this.dims?.cell.height ?? 0;
-      wheelPixels += event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * cellH : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * cellH * this.rows : event.deltaY;
-      const lines = cellH > 0 ? Math.trunc(wheelPixels / cellH) : 0;
-      if (lines === 0) return;
-      wheelPixels -= lines * cellH;
-      this.scrollLines(lines);
+      this.scrollPixels(event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * cellH : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * cellH * this.rows : event.deltaY);
     };
     host.addEventListener("wheel", onWheel, { passive: true });
+    // a mouse press lands on whole rows: the selection and the program read the row under the pointer from the grid
+    const onPress = (event: PointerEvent): void => { if (event.pointerType === "mouse" && this.subRow > 0) this.moveView(this.fromBottom); };
+    host.addEventListener("pointerdown", onPress, { capture: true });
     // on herdr's own server nothing scrolls here: a wheel or a swipe scrolls herdr's screen, which comes back as
     // written bytes, and the frames until a moment after it tell nothing new to a screen reader
     const viewMoved = (): void => { if (this.options.scrollback === 0) this.announceUntil = performance.now() + 1000; };
@@ -318,11 +365,12 @@ export class GhosttyTerminal {
     resize.observe(screen);
     this.cleanups.push(() => {
       host.removeEventListener("wheel", onWheel);
+      host.removeEventListener("pointerdown", onPress, { capture: true });
       for (const gesture of ["wheel", "touchmove", VIEW_MOVED_EVENT]) host.removeEventListener(gesture, viewMoved, { capture: true });
       resize.disconnect();
     });
     ownView(this, () => this.fromBottom);
-    holdScreenRows(this as never, () => (this.vt ? this.buffer.active : null), true);
+    holdScreenRows(this, () => this.buffer.active);
     this.measure();
     void this.start();
   }
@@ -341,6 +389,12 @@ export class GhosttyTerminal {
     }
     if (this.disposed) { vt.dispose(); return; }
     this.vt = vt;
+    if (this.restarts > 0) {
+      // a new engine after a failure: the mount attaches the pane again now, so the server's replay reaches this one
+      this.host?.dispatchEvent(new CustomEvent<TerminalFailure>(TERMINAL_FAILED_EVENT, { detail: { error: null, restarting: true } }));
+      const restarted = vt;
+      setTimeout(() => { if (this.vt === restarted && this.failed === null) this.restarts = 0; }, RESTARTS_FORGOTTEN_MS);
+    }
     this.renderer = createRowsRenderer(this.screen!, vt, () => ({
       fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
       fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
@@ -367,19 +421,55 @@ export class GhosttyTerminal {
     } else this.schedule();
   }
 
-  /** libghostty could not start or stopped: told once, so the mount can say so and open the pane again */
+  /**
+   * libghostty could not start or stopped. What waits is still acknowledged, in order, so the server's flow control does
+   * not take the pane for a reader that stopped. The terminal starts over with a new engine (a fresh module if this one
+   * trapped) a few times, and tells the mount, which attaches the pane again so the server draws it anew; past that it
+   * tells the mount it gave up (`restarting: false`).
+   */
   private fail(error: unknown): void {
-    if (this.failed !== null) return;
+    if (this.failed !== null || this.disposed) return;
     this.failed = error;
-    console.warn("libghostty could not draw this terminal", error);
-    // what waits is still acknowledged, in order, so the server's flow control does not take the pane for a reader that
-    // stopped: the writes go through with nothing parsed
+    console.warn("libghostty stopped drawing this terminal", error);
     this.pending = false;
-    if (this.draining === null && this.writes.length > 0) this.draining = setTimeout(() => this.drainWrites(), 0);
-    this.host?.dispatchEvent(new CustomEvent("ovis-terminal-failed", { detail: error }));
+    if (this.draining === null && this.writes.length > 0) this.draining = setTimeout(() => this.drainWrites());
+    const restarting = this.restarts < MAX_RESTARTS;
+    // the mount is told when there is something to do: attach again once the new engine is in (start), or say it gave up
+    if (restarting) {
+      this.restarts++;
+      // a moment between attempts, longer each time: a fetch that failed for a moment (a relay's hiccup) gets its chance
+      setTimeout(() => this.restart(), RESTART_DELAY_MS * this.restarts);
+    } else {
+      // given up: a blank grid takes no typing, whatever the mount says about input later
+      this.broken = true;
+      if (this.inputLayer) this.inputLayer.disableStdin = true;
+    }
+    if (!restarting) this.host?.dispatchEvent(new CustomEvent<TerminalFailure>(TERMINAL_FAILED_EVENT, { detail: { error, restarting: false } }));
+  }
+
+  private restart(): void {
+    if (this.disposed) return;
+    try { this.renderer?.dispose(); } catch { /* the layer goes with the engine */ }
+    try { this.vt?.dispose(); } catch { /* a trapped engine is gone already */ }
+    this.renderer = null;
+    this.vt = null;
+    this.stream.reset();
+    this.decoder = new TextDecoder();
+    this.pictures.reset();
+    this.selection?.clearSelection();
+    this.fromBottom = 0;
+    this.stopGlide();
+    this.subRow = 0;
+    this.viewTop = null;
+    this.failed = null;
+    this.pending = true;
+    void this.start();
   }
 
   get failure(): unknown { return this.failed; }
+
+  /** test builds only (the mount's __HERDR_TEST_HOOKS__): libghostty stopping, as a trap stops it */
+  failForTest(): void { this.fail(new Error("a stop the test asked for")); }
 
   /**
    * Output is parsed in a task of its own, after the event that wrote it, as xterm's write buffer parses it: a listener
@@ -390,7 +480,7 @@ export class GhosttyTerminal {
     if (this.disposed) return;
     this.writes.push({ data, callback });
     if (this.pending || this.draining !== null) return;
-    this.draining = setTimeout(() => this.drainWrites(), 0);
+    this.draining = setTimeout(() => this.drainWrites());
   }
 
   private drainWrites(): void {
@@ -398,7 +488,7 @@ export class GhosttyTerminal {
     const start = performance.now();
     while (!this.disposed && !this.pending && this.writes.length > 0) {
       if (performance.now() - start > WRITE_BUDGET_MS) {
-        this.draining = setTimeout(() => this.drainWrites(), 0);
+        this.draining = setTimeout(() => this.drainWrites());
         return;
       }
       const { data, callback } = this.writes.shift()!;
@@ -408,6 +498,7 @@ export class GhosttyTerminal {
 
   private parseWrite(data: string | Uint8Array, callback: (() => void) | undefined): void {
     if (this.failed !== null) { callback?.(); return; }
+    // a picture conversion past its deadline is skipped (itermPictureWriter.ts), so a frame is told parsed only once it is
     this.pictures.write(data, (part, picture) => this.parse(part, picture), () => {
       try {
         if (this.failed === null) this.afterWrite();
@@ -430,10 +521,14 @@ export class GhosttyTerminal {
       const history = vt.history();
       const max = vt.alternate() ? 0 : Math.min(history.scrollback, vt.scrollback);
       this.fromBottom = Math.max(0, Math.min(max, history.scrollback - history.viewportTop));
+      // history let go of the rows over the view: there is no row left to show a strip of
+      if (this.fromBottom >= max) { this.stopGlide(); this.subRow = 0; }
       vt.scrollFromBottom(this.fromBottom);
       this.selection?.refresh(top !== null ? Math.max(0, top - vt.history().viewportTop) : 0);
     } else this.selection?.refresh();
+    if (this.subRow > 0 && !this.pixelsScroll()) { this.stopGlide(); this.subRow = 0; }
     this.viewTop = vt && this.fromBottom > 0 ? vt.history().viewportTop : null;
+    this.clearPicturesBetweenSequences();
     this.written = true;
     // the program's mouse and cursor modes may have changed: the input layer follows them now, as xterm's does
     this.inputLayer?.cursorMoved();
@@ -464,6 +559,8 @@ export class GhosttyTerminal {
     this.selection?.clearSelection();
     this.inputLayer?.reset();
     this.fromBottom = 0;
+    this.stopGlide();
+    this.subRow = 0;
     this.viewTop = null;
     try { this.vt?.reset(); } catch (error) { this.fail(error); }
     this.schedule();
@@ -517,6 +614,11 @@ export class GhosttyTerminal {
     if (grid) this.resize(grid.cols, grid.rows);
   }
 
+  /** the two calls as one object, whose fit the mount wraps to settle the font first */
+  fitter(): GhosttyFit {
+    return { fit: () => this.fit(), proposeDimensions: () => this.proposeDimensions() };
+  }
+
   private optionChanged(key: keyof GhosttyTerminalOptions): void {
     switch (key) {
       case "fontFamily": case "fontSize": case "lineHeight": case "letterSpacing":
@@ -539,7 +641,7 @@ export class GhosttyTerminal {
         this.schedule();
         break;
       case "disableStdin":
-        if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin;
+        if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
     }
   }
@@ -581,7 +683,14 @@ export class GhosttyTerminal {
     this.moveView(Math.min(this.fromBottom, max));
   }
 
+  /** a view moved by whole rows (a key, a page, a find, the bottom) stands on a whole row */
   private moveView(rows: number): void {
+    this.stopGlide();
+    if (this.subRow > 0) { this.subRow = 0; this.schedule(); }
+    this.showRows(rows);
+  }
+
+  private showRows(rows: number): void {
     if (rows === this.fromBottom) return;
     this.fromBottom = rows;
     try {
@@ -600,6 +709,97 @@ export class GhosttyTerminal {
     if (!this.vt || this.vt.alternate()) return;
     const max = Math.min(this.vt.history().scrollback, this.vt.scrollback);
     this.moveView(Math.max(0, Math.min(max, this.fromBottom - amount)));
+  }
+
+  /**
+   * Scrolls the history by pixels, toward the bottom when positive, as Ghostty's own view follows a trackpad: the rows
+   * move with it between whole rows. A move of more than a few rows at once glides there, and a view left part of a
+   * row down glides to the nearest whole one a moment after the last move.
+   */
+  scrollPixels(pixels: number): void {
+    if (!this.vt || this.vt.alternate() || !(pixels !== 0) || !Number.isFinite(pixels)) return;
+    const cellH = this.dims?.cell.height ?? 0;
+    if (!(cellH > 0)) return;
+    this.glideLeft += pixels;
+    if (this.cancelGlide === null && Math.abs(this.glideLeft) <= GLIDE_PAST_ROWS * cellH) {
+      this.stepPixels(this.glideLeft);
+      this.glideLeft = 0;
+    } else this.glide();
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.settle(), SETTLE_MS);
+    this.markMoving();
+  }
+
+  /**
+   * whether the history scrolls by pixels: the alternate screen keeps none, and a program that reads the mouse gets the
+   * wheel, so a glide or a strip under a row left from before stands on whole rows again
+   */
+  private pixelsScroll(): boolean {
+    return this.vt !== null && !this.vt.alternate() && this.modes.mouseTrackingMode === "none";
+  }
+
+  /** moves the view `pixels` toward the bottom at once, within the history; false when an end stopped it */
+  private stepPixels(pixels: number): boolean {
+    const vt = this.vt;
+    const cellH = this.dims?.cell.height ?? 0;
+    if (!vt || !(cellH > 0)) return false;
+    if (!this.pixelsScroll()) {
+      if (this.subRow > 0) { this.subRow = 0; this.schedule(); }
+      return false;
+    }
+    const max = Math.min(vt.history().scrollback, vt.scrollback) * cellH;
+    const wanted = this.fromBottom * cellH + this.subRow - pixels;
+    const at = Math.max(0, Math.min(max, wanted));
+    let rows = Math.floor(at / cellH);
+    let sub = at - rows * cellH;
+    // a strip under a hundredth of a pixel is float error, not a move
+    if (sub < 0.01) sub = 0;
+    else if (cellH - sub < 0.01) { rows += 1; sub = 0; }
+    this.showRows(rows);
+    if (sub !== this.subRow) { this.subRow = sub; this.schedule(); }
+    return at === wanted;
+  }
+
+  private glide(): void {
+    if (this.cancelGlide !== null) return;
+    let last = performance.now();
+    const frame = (now: number): void => {
+      const share = 1 - GLIDE_KEEP ** (Math.max(0, now - last) / (1000 / 60));
+      last = now;
+      let step = this.glideLeft * share;
+      if (Math.abs(this.glideLeft - step) < 0.5) step = this.glideLeft;
+      this.glideLeft -= step;
+      if (!this.stepPixels(step)) this.glideLeft = 0;
+      this.cancelGlide = this.glideLeft !== 0 && !this.disposed ? requestShownFrame(frame) : null;
+      // a glide that outlasted the settle wait ends part of a row down: it settles after it
+      if (this.cancelGlide === null && this.subRow > 0 && this.settleTimer === null) this.settleTimer = setTimeout(() => this.settle(), SETTLE_MS);
+      this.markMoving();
+    };
+    this.cancelGlide = requestShownFrame(frame);
+  }
+
+  private settle(): void {
+    this.settleTimer = null;
+    const cellH = this.dims?.cell.height ?? 0;
+    if (this.subRow !== 0 && this.glideLeft === 0 && cellH > 0) {
+      this.glideLeft = this.subRow < cellH / 2 ? this.subRow : this.subRow - cellH;
+      this.glide();
+    }
+    this.markMoving();
+  }
+
+  /** `data-scrolling` is on the terminal while a glide or a settle is still to move its view: a script waits it out */
+  private markMoving(): void {
+    this.element?.toggleAttribute("data-scrolling", this.cancelGlide !== null || this.settleTimer !== null);
+  }
+
+  private stopGlide(): void {
+    this.glideLeft = 0;
+    this.cancelGlide?.();
+    this.cancelGlide = null;
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
+    this.markMoving();
   }
 
   scrollPages(pages: number): void { this.scrollLines(pages * (this.rows - 1)); }
@@ -621,6 +821,12 @@ export class GhosttyTerminal {
     if (!vt || !renderer || this.disposed || this.failed !== null) return;
     try {
       vt.scrollFromBottom(this.fromBottom);
+      // the row over the first is read again only when the view moved a row or output came, not on every pixel
+      let above: ReturnType<GhosttyVt["rowAbove"]> | undefined;
+      if (this.subRow > 0 && (this.written || this.edgeFor !== this.fromBottom)) {
+        above = vt.rowAbove(this.fromBottom);
+        this.edgeFor = this.fromBottom;
+      } else if (this.subRow === 0) this.edgeFor = null;
       const drawn = this.selection?.drawnSelection() ?? null;
       const viewportY = this.buffer.active.viewportY;
       const selected = (y: number): readonly [number, number] | null => {
@@ -636,8 +842,12 @@ export class GhosttyTerminal {
       const announce = this.written && performance.now() >= this.announceUntil;
       this.written = false;
       const changed = renderer.draw(selected, this.fromBottom === 0, announce);
+      renderer.shift(this.subRow, above);
+      if (this.selectionLayer) this.selectionLayer.style.transform = this.subRow > 0 ? `translateY(${this.subRow}px)` : "";
       this.drawSelection(selected);
       if (changed) {
+        // a row a link was read from may have been written over: the link under the pointer is read again, once a frame
+        this.linkifier?.refresh();
         this.inputLayer?.cursorMoved();
         this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
       }
@@ -699,6 +909,10 @@ export class GhosttyTerminal {
   input(data: string, wasUserInput = true): void { this.inputLayer?.input(data, wasUserInput); }
   paste(text: string): void { this.inputLayer?.paste(text); }
   finishComposition(): void { this.inputLayer?.finishComposition(); }
+  commitComposition(): void { this.inputLayer?.commitComposition(); }
+  flushCommits(): void { this.inputLayer?.flushCommits(); }
+  unsentComposition(): string { return this.inputLayer?.unsentComposition() ?? ""; }
+  markCompositionSent(): void { this.inputLayer?.markCompositionSent(); }
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void { this.inputLayer?.attachCustomKeyEventHandler(handler); }
   attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void { this.inputLayer?.attachCustomWheelEventHandler(handler); }
   setTextAreaViewportBounds(bounds: TextAreaViewportBounds | undefined): void { this.inputLayer?.setTextAreaViewportBounds(bounds); }
@@ -714,7 +928,6 @@ export class GhosttyTerminal {
       },
     };
   }
-  loadAddon(addon: { activate(terminal: GhosttyTerminal): void }): void { addon.activate(this); }
 
   hasSelection(): boolean { return this.selection?.hasSelection() ?? false; }
   getSelection(): string { return this.selection?.getSelection() ?? ""; }
@@ -728,11 +941,12 @@ export class GhosttyTerminal {
     if (this.disposed) return;
     this.disposed = true;
     this.cancelFrame?.();
+    this.stopGlide();
     if (this.holdTimer !== null) clearTimeout(this.holdTimer);
     this.writes.length = 0;
     if (this.draining !== null) clearTimeout(this.draining);
     for (const cleanup of this.cleanups.splice(0)) cleanup();
-    holdScreenRows(this as never, null);
+    holdScreenRows(this, null);
     ownView(this, null);
     this.selection?.dispose();
     this.linkifier?.dispose();

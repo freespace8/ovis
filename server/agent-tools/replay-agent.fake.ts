@@ -12,14 +12,17 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 const [fixture, log, scenario] = process.argv.slice(2);
 if (!fixture || !log) throw new Error("usage: bun replay-agent.fake.ts <fixture> <log> [scenario]");
-const { startMode, openingAllowAll, updatedMode, updatedAllowAll }: {
+const { startMode, openingAllowAll, updatedMode, updatedAllowAll, refuseSetMode }: {
   readonly startMode?: string; readonly openingAllowAll?: "on" | "off";
-  readonly updatedMode?: string; readonly updatedAllowAll?: "on" | "off";
+  readonly updatedMode?: string; readonly updatedAllowAll?: "on" | "off"; readonly refuseSetMode?: boolean;
 } = scenario ? JSON.parse(readFileSync(scenario, "utf8")) : {};
 const recorded = readFileSync(fixture, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, any>);
 const [initialized, opened] = recorded.filter(m => "result" in m);
 const asks = recorded.filter(m => m.method === "session/request_permission");
+/** Requests of the agent's own (Qwen Code's `craft/drainMidTurnQueue`): asked again in each turn, and the turn ends only once answered. */
+const extensions = recorded.filter(m => m.method !== undefined && m.id !== undefined && m.method !== "session/request_permission");
 const ended = recorded.filter(m => "result" in m).at(-1)!;
+const said = recorded.filter(m => m.params?.update?.sessionUpdate === "agent_message_chunk").map(m => String(m.params.update.content?.text ?? "")).join("");
 const sessionId: string = opened!.result.sessionId;
 
 const send = (message: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -51,7 +54,14 @@ async function turn(id: unknown, text: string) {
     send({ id: ours, method: ask.method, params: { ...ask.params, sessionId } });
     note({ answered: ask.params.toolCall.toolCallId, answer: await answered });
   }
-  send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "all asked" } } } });
+  for (const request of extensions) {
+    const ours = `replay-${++asked}`;
+    const answered = new Promise(resolve => waiting.set(ours, resolve));
+    send({ id: ours, method: request.method, params: { ...request.params, sessionId } });
+    note({ extension: request.method, answer: await answered });
+  }
+  // the recorded agent's own words where it said any, so a result can be held to them
+  send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: said || "all asked" } } } });
   send({ id, result: ended.result });
 }
 
@@ -68,6 +78,8 @@ for await (const chunk of Bun.stdin.stream()) {
       note({ sessionNew: message.params });
       const result = opened!.result;
       if (startMode !== undefined) {
+        // an agent recorded without modes (Prime Agent) then reports one
+        result.modes ??= { availableModes: [{ id: startMode, name: startMode }] };
         result.modes.currentModeId = startMode;
         const mode = result.configOptions?.find((option: { category?: string }) => option.category === "mode");
         if (mode) mode.currentValue = startMode;
@@ -81,6 +93,15 @@ for await (const chunk of Bun.stdin.stream()) {
       if (updatedAllowAll !== undefined) updateAllowAll(updatedAllowAll);
     }
     else if (message.method === "fixture/barrier") send({ id: message.id, result: {} });
+    else if (message.method === "session/set_mode") {
+      // as Kimi Code 2.8.1 answers it: the mode's update, then an empty result
+      note({ setMode: message.params.modeId });
+      if (refuseSetMode) send({ id: message.id, error: { code: -32603, message: "Internal error" } });
+      else {
+        updateMode(message.params.modeId);
+        send({ id: message.id, result: {} });
+      }
+    }
     else if (message.method === "session/prompt") {
       const prompt = JSON.stringify(message.params.prompt);
       note({ prompt });

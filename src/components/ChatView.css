@@ -535,17 +535,125 @@
 .markdown-h5 { color: inherit; font-weight: var(--fw-semibold); line-height: var(--lh-heading); }
 .markdown-h6 { color: var(--text-dim); font-weight: var(--fw-semibold); line-height: var(--lh-heading); }
 
+/* Chat Markdown style presets (Settings → Appearance → Chat Markdown, `data-markdown-style` on <html>).
+   Scoped to assistant turns only so user bubbles, file previews and fenced code tokens stay untouched;
+   clickable file chips (`.markdown-file`) and link code pills keep their own affordance.
+   `plain` inherits the neutral base rules above unchanged. */
+[data-markdown-style="editorial"] .chat-turn-agent .markdown :is(.markdown-h1, .markdown-h2, .markdown-h3) {
+  color: var(--text-strong);
+  letter-spacing: -0.01em;
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown .markdown-h2 {
+  padding-bottom: var(--space-1);
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--border-strong) 55%, transparent);
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown :is(.markdown-h4, .markdown-h5) {
+  color: color-mix(in srgb, var(--text-strong) 80%, var(--text-dim));
+}
+/* ordered numbers are text and keep the reply's color; only bullets take the tint */
+[data-markdown-style="editorial"] .chat-turn-agent .markdown ul.markdown-list > li::marker {
+  color: color-mix(in srgb, var(--accent) 60%, var(--text-dim));
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown blockquote {
+  border-left-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+/* one wash however deep the quote: stacked washes darken the ground under --text-dim */
+:is([data-markdown-style="editorial"], [data-markdown-style="tinted"]) .chat-turn-agent .markdown blockquote blockquote {
+  background: none;
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown :not(pre):not(.markdown-file):not(.markdown-code-link):not(a) > code {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  border: var(--hairline) solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  /* one text color, never a mix of two: an imported theme may put them on either side of its ground */
+  color: var(--text-strong);
+}
+[data-markdown-style="editorial"] .chat-turn-agent .markdown th {
+  background: color-mix(in srgb, var(--bg-elevated) 75%, var(--bg));
+  color: var(--text-strong);
+}
+
+[data-markdown-style="tinted"] .chat-turn-agent .markdown {
+  --markdown-heading: color-mix(in srgb, var(--syntax-function) 42%, var(--text-strong));
+  --markdown-subheading: color-mix(in srgb, var(--syntax-type) 38%, var(--text-strong));
+  --markdown-inline-code: color-mix(in srgb, var(--syntax-keyword) 38%, var(--text-strong));
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown :is(.markdown-h1, .markdown-h2) {
+  color: var(--markdown-heading);
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown :is(.markdown-h3, .markdown-h4) {
+  color: var(--markdown-subheading);
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown :is(.markdown-h5, .markdown-h6) {
+  color: var(--text-dim);
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown .markdown-list > li::marker {
+  color: color-mix(in srgb, var(--syntax-function) 55%, var(--text-dim));
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown blockquote {
+  border-left-color: color-mix(in srgb, var(--syntax-type) 55%, var(--border-strong));
+  background: color-mix(in srgb, var(--syntax-type) 4%, transparent);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown :not(pre):not(.markdown-file):not(.markdown-code-link):not(a) > code {
+  background: color-mix(in srgb, var(--syntax-keyword) 6%, var(--bg));
+  border: var(--hairline) solid color-mix(in srgb, var(--syntax-keyword) 16%, var(--border));
+  color: var(--markdown-inline-code);
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown th {
+  background: color-mix(in srgb, var(--bg-elevated) 75%, var(--bg));
+  color: var(--markdown-subheading);
+}
+[data-markdown-style="tinted"] .chat-turn-agent .markdown :is(.markdown-h1, .markdown-h2, .markdown-h3, .markdown-h4, .markdown-h5, .markdown-h6, a) :is(strong, b, em, i) {
+  color: inherit;
+}
+
+[data-markdown-style="colorful"] .chat-turn-agent .markdown {
+  --markdown-heading: color-mix(in srgb, var(--syntax-function) 70%, var(--text-strong));
+  --markdown-subheading: color-mix(in srgb, var(--syntax-type) 70%, var(--text-strong));
+  --markdown-detail: color-mix(in srgb, var(--syntax-meta) 70%, var(--text-strong));
+  --markdown-strong: color-mix(in srgb, var(--syntax-variable) 70%, var(--text-strong));
+  --markdown-emphasis: color-mix(in srgb, var(--syntax-meta) 70%, var(--text-strong));
+  --markdown-inline-code: color-mix(in srgb, var(--syntax-keyword) 70%, var(--text-strong));
+}
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(.markdown-h1, .markdown-h2) { color: var(--markdown-heading); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(.markdown-h3, .markdown-h4) { color: var(--markdown-subheading); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(.markdown-h5, .markdown-h6) { color: var(--markdown-detail); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(strong, b) { color: var(--markdown-strong); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(em, i) { color: var(--markdown-emphasis); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :not(pre):not(.markdown-file):not(.markdown-code-link):not(a) > code { color: var(--markdown-inline-code); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown .markdown-list > li::marker { color: var(--markdown-heading); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown blockquote { border-left-color: var(--markdown-subheading); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown th { color: var(--markdown-subheading); }
+[data-markdown-style="colorful"] .chat-turn-agent .markdown :is(.markdown-h1, .markdown-h2, .markdown-h3, .markdown-h4, .markdown-h5, .markdown-h6, a) :is(strong, b, em, i) { color: inherit; }
+
 /* A marker sits outside its item, in this indent, and is drawn in the Chat font: in a monospace face
    every digit and the ". " after it take a whole cell (`1ch`), so a fixed 20px cut "1." off on the
    left (#1993). The indent is the widest marker in cells, never less than the 20px a bullet always
-   had; the list's widest number has --markdown-list-digits digits (Markdown.tsx). */
+   had; the list's widest number has --markdown-list-digits digits (Markdown.tsx). A task's box hangs
+   in the same indent, 1em and the gap after it, so a list holding tasks (.markdown-task-list,
+   Markdown.tsx) is never narrower than that (#5181). */
 .markdown-list {
   --markdown-list-digits: 1;
-  padding-left: max(var(--space-5), 2ch);
+  --markdown-task-indent: 0px;
+  padding-left: max(var(--space-5), 2ch, var(--markdown-task-indent));
 }
 
 ol.markdown-list {
-  padding-left: max(var(--space-5), calc((var(--markdown-list-digits) + 2) * 1ch));
+  padding-left: max(var(--space-5), calc((var(--markdown-list-digits) + 2) * 1ch), var(--markdown-task-indent));
+}
+
+.markdown-task-list {
+  --markdown-task-indent: calc(1em + var(--space-2));
 }
 
 .markdown-list .markdown-list {
@@ -620,6 +728,13 @@ ol.markdown-list {
   text-decoration: underline;
   text-decoration-color: var(--text-dim);
   text-underline-offset: var(--space-1);
+}
+
+/* the Home Screen app's own long press on a link selects its words; the app's sheet opens instead */
+:root[data-ios-link-menu] .markdown a[data-held] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .markdown a:focus-visible {
@@ -1330,6 +1445,18 @@ ol.markdown-list {
 
   .chat-turn-meta { opacity: 1; pointer-events: auto; }
 
+  /* no hover to show them: a message's time and copy row wait for a tap on the message (useMetaTap
+     in ChatTurn.tsx), out of the way but still read by a screen reader and shown when focused */
+  .chat-turn:not([data-meta-open], .chat-turn-waiting) .chat-turn-meta:not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .chat-user-row > .chat-turn-meta { height: var(--chip-h); }
 
   .chat-user-row .chat-copy,
@@ -1356,6 +1483,7 @@ ol.markdown-list {
   .markdown-code-copy,
   .markdown-code-more,
   .markdown-file,
+  .markdown-image-chip,
   .chat-tool-file-link,
   .chat-new-messages,
   .chat-compact > summary,
@@ -1447,7 +1575,8 @@ ol.markdown-list {
   white-space: nowrap;
 }
 
-.markdown-skill {
+.markdown-skill,
+.markdown-image-chip {
   display: inline-block;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
@@ -1458,6 +1587,17 @@ ol.markdown-list {
   font-size: 0.9em;
   line-height: 1.5;
   white-space: nowrap;
+}
+
+/* an image a user message names, labelled in its place (lib/chatImages.ts); it opens the image */
+button.markdown-image-chip {
+  margin: 0;
+  font-weight: inherit;
+  cursor: zoom-in;
+}
+
+@media (hover: hover) {
+  button.markdown-image-chip:hover { border-color: var(--accent); }
 }
 
 .markdown-skill svg {
@@ -1666,6 +1806,7 @@ ol.markdown-list {
 }
 
 .chat-user-image {
+  position: relative;
   display: block;
   padding: 0;
   overflow: hidden;
@@ -1675,6 +1816,21 @@ ol.markdown-list {
   cursor: zoom-in;
   max-width: 100%;
   min-width: 0;
+}
+
+/* the number the message's chip for this image shows */
+.chat-user-image-number {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  pointer-events: none;
 }
 
 .chat-user-image img {
@@ -1837,9 +1993,10 @@ ol.markdown-list {
   overflow: visible;
 }
 
-/* a folded output's tail, kept for the browser's find (hidden=until-found hides it by
+/* a folded output's or code block's tail, kept for the browser's find (hidden=until-found hides it by
    content-visibility, which a block takes): no room until a match unfolds it */
-.chat-tool-result-tail {
+.chat-tool-result-tail,
+.markdown-code-tail {
   display: block;
 }
 

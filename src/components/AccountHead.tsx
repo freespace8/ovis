@@ -2,16 +2,14 @@ import { useCallback, useContext, useEffect, useId, useRef, useState, type React
 import { createPortal } from "react-dom";
 import { EllipsisVertical, LogOut, Trash2, UserRound, X } from "lucide-react";
 
-import { useHostedSignIn, type HostedSignIn } from "../lib/account/hostedSignIn.ts";
+import { useHostedSignIn, type HostedSignIn, type Shown } from "../lib/account/hostedSignIn.ts";
 import type { AccountProvider } from "../lib/account/store.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { AccountManageLists } from "./AccountManage.tsx";
-import { SignOutEverywhereSays } from "./ListDevices.tsx";
-import { otherDevices, shownOf, type EverywhereAsked, type Shown } from "../lib/account/listLeave.ts";
-import { pageAccountList } from "../lib/account/pageList.ts";
+import { HostedAccountMethods } from "./AccountMethods.tsx";
 import { PROVIDER_NAMES, ProviderMark } from "./AccountPcs.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { SettingsGroup, SettingsQuery, SettingsRow } from "./SettingsControls.tsx";
@@ -84,9 +82,10 @@ export function ManageAccountSheet({ onClose, account, children }: { onClose: ()
 }
 
 /**
- * Manage account for the hosted sign-in: the account's devices and PCs, then Sign out every device and Delete account,
- * each asked twice. Signing every device out signs this one out too, so the sheet then closes with the sign-in. `pcHere`:
- * a PC is open on this page to read the devices from (the start screen has none, so only this device's own row shows).
+ * Manage account for the hosted sign-in: the account's ways to sign in, its devices and PCs, then Sign out every device
+ * and Delete account, each asked twice. Signing every device out signs this one out too, so the sheet then closes with
+ * the sign-in. `pcHere`: a PC is open on this page to read the devices from (the start screen has none, so only this
+ * device's own row shows).
  * A leave that left PCs keeping this device names them here, after the sign-in it left is gone; with neither, it closes.
  * The leave clears the stored sign-in before it has named them, so the sheet waits for its outcome before closing.
  */
@@ -95,11 +94,13 @@ function HostedManageSheet({ signIn, watching, pcHere, onClose }: { signIn: Host
   const [deleting, setDeleting] = useState<"asked" | "out" | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [everywhere, setEverywhere] = useState<"asked" | "out" | null>(null);
-  // Sign out every device's question as it was drawn: the press passes on the devices it named and what it was drawn for
-  const [question, setQuestion] = useState<EverywhereAsked | null>(null);
+  // Sign out every device's question as it was drawn: the press passes on the account it was drawn for
+  const [question, setQuestion] = useState<Shown | null>(null);
   const [everywhereError, setEverywhereError] = useState<string | null>(null);
   const [leaveNote, setLeaveNote] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // a way in still settling may not sign every device out or delete the account: the ways in say from when
+  const [settling, setSettling] = useState<string | null>(null);
   const gone = signIn === null && leaveNote === null && !leaving;
   useEffect(() => { if (gone) onClose(); }, [gone, onClose]);
   if (gone) return null;
@@ -118,9 +119,7 @@ function HostedManageSheet({ signIn, watching, pcHere, onClose }: { signIn: Host
   };
   const signOutEverywhere = (from: HostedSignIn): void => {
     if (everywhere !== "asked") {
-      // the other devices the question names as it is drawn: on an account with a signed list, these and no others leave it first
-      const list = pageAccountList();
-      setQuestion({ confirmed: list === null ? [] : otherDevices(list.view(), from.account), shown: shownOf(list, from.account) });
+      setQuestion({ account: from.account });
       setEverywhere("asked");
       setEverywhereError(null);
       return;
@@ -130,10 +129,11 @@ function HostedManageSheet({ signIn, watching, pcHere, onClose }: { signIn: Host
   };
   return (
     <ManageAccountSheet onClose={onClose} account={signIn?.account}>
-      {signIn !== null && <AccountManageLists key={signIn.account} account={signIn.account} watching={watching} pcHere={pcHere} onLeave={(shown) => leave(signIn, shown)} />}
+      {signIn !== null && <HostedAccountMethods key={`ways ${signIn.account}`} signIn={signIn} onSettling={setSettling} />}
+      {signIn !== null && <AccountManageLists key={signIn.account} account={signIn.account} watching={watching} pcHere={pcHere} settling={settling !== null} onLeave={(shown) => leave(signIn, shown)} />}
       {leaveNote !== null && <p className="settings-condition" role="alert">{leaveNote}</p>}
-      {signIn !== null && <div className="settings-item account-sign-out-everywhere">
-        {everywhere === "asked" && <SignOutEverywhereSays account={signIn.account} named={question?.confirmed ?? []}><p className="settings-description" role="status" data-testid="sign-out-everywhere-says">{t("Every browser and app is signed out of the account. Devices paired with a PC can still open it, so cut off a lost device with Disconnect.")}</p></SignOutEverywhereSays>}
+      {signIn !== null && settling === null && <div className="settings-item account-sign-out-everywhere">
+        {everywhere === "asked" && <p className="settings-description" role="status" data-testid="sign-out-everywhere-says">{t("Every browser and app is signed out of the account. Devices paired with a PC can still open it, so cut off a lost device with Disconnect.")}</p>}
         <div className="account-delete-actions">
           <button type="button" className={everywhere === "asked" ? "btn btn-danger" : "btn"} data-action="sign-out-everywhere" data-confirm={everywhere === "asked" ? "sign-out-everywhere" : undefined}
             disabled={everywhere === "out"} aria-busy={everywhere === "out" ? "true" : undefined} onClick={() => signOutEverywhere(signIn)}>{everywhere === "asked" ? t("Sign out every device?") : t("Sign out every device")}</button>
@@ -141,7 +141,7 @@ function HostedManageSheet({ signIn, watching, pcHere, onClose }: { signIn: Host
         </div>
         {everywhereError !== null && <p className="settings-condition" role="alert">{everywhereError}</p>}
       </div>}
-      {signIn !== null && <div className="settings-item account-delete">
+      {signIn !== null && settling === null && <div className="settings-item account-delete">
         {deleting === "asked" && <p className="settings-description" role="status" data-testid="delete-account-says">{t("This deletes your Ovis account for good: your sign-in methods, your list of PCs and your plan. It cannot be undone. Devices stay paired with your PCs until you revoke them on each PC. A subscription that still renews has to be cancelled first.")}</p>}
         <div className="account-delete-actions">
           <button type="button" className={deleting === "asked" ? "btn btn-danger" : "account-delete-link"} data-action="delete-account" data-confirm={deleting === "asked" ? "delete-account" : undefined}

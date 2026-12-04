@@ -81,6 +81,11 @@ final class RunningCodeTests: XCTestCase {
         XCTAssertFalse(Model.isLauncher(["/bun", "\(root)/server/supervisor.ts"], root: root))
         XCTAssertFalse(Model.isLauncher(["/bun", "server/managed.ts"], root: root))
         XCTAssertFalse(Model.isLauncher(["\(root)/server/managed.ts"], root: root))
+        XCTAssertTrue(Model.isLauncher(["\(root)/bin/ovis-launcher", "/bun", "\(root)/server/launch-plan.ts"], root: root))
+        XCTAssertTrue(Model.isRustLauncher(["\(root)/bin/ovis-launcher", "/bun", "\(root)/server/launch-plan.ts"], root: root))
+        XCTAssertFalse(Model.isLauncher(["\(root)/bin/ovis-launcher", "/bun", "\(other)/server/launch-plan.ts"], root: root))
+        XCTAssertFalse(Model.isLauncher(["/bin/other", "/bun", "\(root)/server/launch-plan.ts"], root: root))
+        XCTAssertFalse(Model.isRustLauncher(["/bun", "\(root)/server/managed.ts"], root: root))
     }
 
     func testParsesTheKernelsArgumentsOnlyWhenEachEnds() {
@@ -126,6 +131,30 @@ final class RunningCodeTests: XCTestCase {
         let another = try code("another")
         let notOurs = await Model.runningCode(launcher: launcher.processIdentifier, root: another)
         XCTAssertNil(notOurs)
+    }
+
+    @MainActor
+    func testFindsTheReleaseTheBridgeRunsUnderTheRustLauncher() async throws {
+        let root = try code("plugin")
+        let release = try code("state/updates/8e64ff3e5eb22439/release-3")
+        // a stand-in for bin/ovis-launcher: a shell named so, whose script runs the bridge as its own child, with the
+        // launch plan's path where the real launcher has it (argv[2])
+        try FileManager.default.createDirectory(atPath: "\(root)/bin", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: "\(root)/bin/ovis-launcher", withDestinationPath: "/bin/sh")
+        try Data("cd \(release) && /bin/sh server/index.ts\n:\n".utf8).write(to: URL(fileURLWithPath: "\(root)/launcher.sh"))
+        try Data("echo ready\nread line\n".utf8).write(to: URL(fileURLWithPath: "\(release)/server/index.ts"))
+        let stdin = Pipe()
+        let stdout = Pipe()
+        let launcher = Process()
+        launcher.executableURL = URL(fileURLWithPath: "\(root)/bin/ovis-launcher")
+        launcher.arguments = ["\(root)/launcher.sh", "\(root)/server/launch-plan.ts"]
+        launcher.standardInput = stdin
+        launcher.standardOutput = stdout
+        try launcher.run()
+        defer { try? stdin.fileHandleForWriting.close(); launcher.waitUntilExit() }
+        XCTAssertEqual(String(decoding: stdout.fileHandleForReading.availableData, as: UTF8.self), "ready\n")
+        let found = await Model.runningCode(launcher: launcher.processIdentifier, root: root)
+        XCTAssertEqual(found, release)
     }
 
     func testReadsTheLaunchersPidFromTheStatusLine() {
@@ -215,5 +244,17 @@ final class LinkBrowsersTests: XCTestCase {
         XCTAssertEqual(LinkBrowsers.agentBrowserProgram(path: "/usr/bin:/opt/bin", home: "/Users/u", isProgram: at(["/opt/bin/agent-browser", "/opt/homebrew/bin/agent-browser"]))?.path, "/opt/bin/agent-browser")
         XCTAssertEqual(LinkBrowsers.agentBrowserProgram(path: "/usr/bin", home: "/Users/u", isProgram: at(["/Users/u/.bun/bin/agent-browser"]))?.path, "/Users/u/.bun/bin/agent-browser")
         XCTAssertNil(LinkBrowsers.agentBrowserProgram(path: "", home: "/Users/u", isProgram: at([])))
+    }
+}
+
+final class TitleBarTests: XCTestCase {
+    func testAcceptsFirstMouseOnlyInsideTheFoldedTitleBarBandWhenWindowed() {
+        XCTAssertTrue(TitleBar.inBarBand(y: 0, height: 38, fullScreen: false))
+        XCTAssertTrue(TitleBar.inBarBand(y: 19, height: 38, fullScreen: false))
+        XCTAssertTrue(TitleBar.inBarBand(y: 38, height: 38, fullScreen: false))
+        XCTAssertFalse(TitleBar.inBarBand(y: 38.5, height: 38, fullScreen: false))
+        XCTAssertFalse(TitleBar.inBarBand(y: -1, height: 38, fullScreen: false))
+        XCTAssertFalse(TitleBar.inBarBand(y: 19, height: 0, fullScreen: false))
+        XCTAssertFalse(TitleBar.inBarBand(y: 19, height: 38, fullScreen: true))
     }
 }

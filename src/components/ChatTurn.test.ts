@@ -1,12 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { openPage, type Page } from "../lib/page.fixture.ts";
+import * as clipboard from "../lib/clipboard.ts";
 
 import type { ConversationPart, ConversationTurn } from "../../shared/protocol.ts";
 import { ChatRowMemoryContext, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
-import { Turn } from "./ChatView.tsx";
+import { imageMention } from "../lib/compose.ts";
+import { ImageViewerContext } from "./ChatWork.tsx";
+import { OpenFileContext } from "../lib/filePaths.ts";
+import { Turn } from "./ChatTurn.tsx";
 
 const text = (value: string): ConversationPart => ({ kind: "text", text: value });
 const tool = (command: string): ConversationPart => ({ kind: "tool", name: "Bash", summary: command, input: JSON.stringify({ command }), output: "" });
@@ -220,24 +224,23 @@ describe("a run of todo updates, opened", () => {
 describe("an agent turn's folded work, drawn again", () => {
   const commentary = (value: string): ConversationPart => ({ kind: "text", text: value, phase: "commentary" });
   const answer = (value: string): ConversationPart => ({ kind: "text", text: value, phase: "final_answer" });
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
   let memory: ChatRowMemory;
-  let renderer: ReactTestRenderer | undefined;
+  let page: Page;
+  let resizeObserver: PropertyDescriptor | undefined;
 
   const view = (parts: ConversationPart[], folds: Folds = {}) => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
     paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts }, rowKey: "turn:1", live: true, waiting: false, showThinking: false, ...folds,
   }) }) });
   const draw = async (parts: ConversationPart[], folds: Folds = {}) => {
-    await act(async () => { if (renderer) renderer.update(view(parts, folds)); else renderer = create(view(parts, folds)); });
+    await page.render(view(parts, folds));
   };
-  const heads = () => renderer!.root.findAll((node) => node.props.className === "work-block-head");
-  const opened = () => heads().map((node) => node.props["aria-expanded"] as boolean);
-  const toggle = async (index: number) => { await act(async () => { heads()[index]!.props.onClick(); }); };
-  const thoughts = () => renderer!.root.findAll((node) => node.type === "div" && node.props.className === "work-row work-row-thinking").map((row) => row.findByType("button"));
-  const thoughtOpened = () => thoughts().map((node) => node.props["aria-expanded"] as boolean);
+  const heads = () => [...page.container.querySelectorAll<HTMLButtonElement>('button[class="work-block-head"]')];
+  const opened = () => heads().map((node) => node.getAttribute("aria-expanded"));
+  const toggle = async (index: number) => { await act(async () => { heads()[index]!.click(); }); };
+  const thoughts = () => [...page.container.querySelectorAll<HTMLButtonElement>('div[class="work-row work-row-thinking"] button')];
+  const thoughtOpened = () => thoughts().map((node) => node.getAttribute("aria-expanded"));
   const remount = async (parts: ConversationPart[], folds: Folds = {}) => {
-    await act(async () => { renderer!.unmount(); });
-    renderer = undefined;
+    await page.render(null);
     await draw(parts, folds);
   };
   const nextMessage = async (parts: ConversationPart[], folds: Folds = {}) => {
@@ -248,60 +251,51 @@ describe("an agent turn's folded work, drawn again", () => {
   it("keeps a work block as the reader opened or closed it for its message, whatever Collapse work says", async () => {
     const fold = { foldWork: true };
     await draw([tool("ls")], fold);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await toggle(0);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await draw([tool("ls"), tool("cat a")], fold);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await remount([tool("ls"), tool("cat a")], fold);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await draw([tool("ls"), tool("cat a")]);
     await toggle(0);
     await draw([tool("ls"), tool("cat a")], fold);
     await draw([tool("ls"), tool("cat a")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await nextMessage([tool("ls")], fold);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await draw([tool("ls")]);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
   });
 
   it("keeps reasoning as the reader opened or closed it for its message, whatever Expand thinking says", async () => {
     const expand = { showThinking: true, expandThinking: true };
     await draw([reasoning, tool("ls")], expand);
-    expect(thoughtOpened()).toEqual([true]);
-    await act(async () => { thoughts()[0]!.props.onClick(); });
-    expect(thoughtOpened()).toEqual([false]);
+    expect(thoughtOpened()).toEqual(["true"]);
+    await act(async () => { thoughts()[0]!.click(); });
+    expect(thoughtOpened()).toEqual(["false"]);
     await draw([reasoning, tool("ls"), tool("cat a")], expand);
-    expect(thoughtOpened()).toEqual([false]);
+    expect(thoughtOpened()).toEqual(["false"]);
     await remount([reasoning, tool("ls"), tool("cat a")], expand);
-    expect(thoughtOpened()).toEqual([false]);
+    expect(thoughtOpened()).toEqual(["false"]);
     await nextMessage([reasoning, tool("ls")], expand);
-    expect(thoughtOpened()).toEqual([true]);
+    expect(thoughtOpened()).toEqual(["true"]);
     await draw([reasoning, tool("ls")], { showThinking: true });
-    expect(thoughtOpened()).toEqual([false]);
+    expect(thoughtOpened()).toEqual(["false"]);
   });
 
   beforeEach(() => {
-    for (const key of ["window", "document", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    descriptors.set("languages", Object.getOwnPropertyDescriptor(navigator, "languages"));
-    const listeners = { addEventListener() {}, removeEventListener() {} };
-    Object.defineProperty(globalThis, "window", { configurable: true, value: { ...listeners, matchMedia: () => ({ matches: false, ...listeners }) } });
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { ...listeners, querySelector: () => null, documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } } } });
-    Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: () => ({ getPropertyValue: () => "" }) });
-    Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    page = openPage();
+    resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: page.window.ResizeObserver });
     memory = { toggles: new Map(), outputs: new Map(), runs: new Map(), dormant: new Map() };
   });
 
   afterEach(async () => {
-    if (renderer) await act(async () => { renderer!.unmount(); });
-    renderer = undefined;
-    for (const [key, descriptor] of descriptors) {
-      const target = key === "languages" ? navigator : globalThis;
-      if (descriptor) Object.defineProperty(target, key, descriptor);
-      else Reflect.deleteProperty(target, key);
-    }
+    await page.close();
+    if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
   });
 
   it("keeps a block folded when the words before its tools join it (#2063)", async () => {
@@ -309,59 +303,164 @@ describe("an agent turn's folded work, drawn again", () => {
       memory = { toggles: new Map(), outputs: new Map(), runs: new Map(), dormant: new Map() };
       await draw([before, tool("ls")]);
       await toggle(0);
-      expect(opened()).toEqual([false]);
+      expect(opened()).toEqual(["false"]);
       await draw([after, tool("ls")]);
-      expect(opened()).toEqual([false]);
+      expect(opened()).toEqual(["false"]);
       await remount([after, tool("ls")]);
-      expect(opened()).toEqual([false]);
-      await act(async () => { renderer!.unmount(); });
-      renderer = undefined;
+      expect(opened()).toEqual(["false"]);
+      await page.render(null);
     }
   });
 
   it("keeps a block folded when it merges with reasoning the chat does not show (#2111)", async () => {
     const reasoning: ConversationPart = { kind: "thinking", text: "Weighing it." };
     await draw([reasoning, text("Checking."), tool("ls")]);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await toggle(0);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await draw([reasoning, commentary("Checking."), tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await remount([reasoning, commentary("Checking."), tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await draw([reasoning, answer("Checking."), tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await remount([reasoning, answer("Checking."), tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
   });
 
   it("keeps a block's fold while its run is hidden reasoning alone, until it draws again", async () => {
     const reasoning: ConversationPart = { kind: "thinking", text: "Weighing it." };
     await draw([commentary("Checking."), reasoning]);
     await toggle(0);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await draw([answer("Checking."), reasoning]);
     expect(opened()).toEqual([]);
     await draw([answer("Checking."), { ...reasoning, text: "Weighing it again." }]);
     expect(opened()).toEqual([]);
     await draw([answer("Checking."), { ...reasoning, text: "Weighing it again." }, tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await remount([answer("Checking."), { ...reasoning, text: "Weighing it again." }, tool("ls")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
   });
 
   it("keeps a merged block's fold when a part leaves it", async () => {
     await draw([tool("ls"), text("One shelf."), commentary("Checking it.")]);
-    expect(opened()).toEqual([false, true]);
+    expect(opened()).toEqual(["false", "true"]);
     await toggle(1);
     await toggle(1);
     await draw([tool("ls"), commentary("One shelf."), commentary("Checking it.")]);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await toggle(0);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await draw([tool("ls"), commentary("One shelf."), answer("Checking it.")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await remount([tool("ls"), commentary("One shelf."), answer("Checking it.")]);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
+  });
+});
+
+describe("a user message's images", () => {
+  const shot = "/work/My App/.ovis/paste-20261202-080000-0a1b2c3d.png";
+  const other = "/work/.ovis/shot-20261202-080100-0a1b2c3e.png";
+  const chips = (html: string) => [...html.matchAll(/class="markdown-image-chip"[^>]*>([^<]*)</g)].map((match) => match[1]);
+  const numbers = (html: string) => [...html.matchAll(/class="chat-user-image-number"[^>]*>([^<]*)</g)].map((match) => match[1]);
+  const bubble = (html: string) => (/class="chat-bubble-body">(.*?)<\/div><\/div>/s.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "");
+
+  it("draws each image the words name as a numbered chip in its place, its thumbnail numbered the same, other paths as typed", () => {
+    const html = render([text(`${imageMention(shot)}why does this differ from ${imageMention(other)}in @src/app.ts?`)], { live: false }, "user");
+    expect(chips(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    expect(numbers(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    expect(bubble(html)).toBe("[Image #1] why does this differ from [Image #2] in @src/app.ts?");
+  });
+
+  it("keeps an image path the user typed as typed, beside its thumbnail: only an upload becomes a chip", () => {
+    const html = render([text(`compare @/home/me/new.png with ${imageMention(shot)}please`)], { live: false }, "user");
+    expect(numbers(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    expect(chips(html)).toEqual(["[Image #2]"]);
+    expect(bubble(html)).toBe("compare @/home/me/new.png with [Image #2] please");
+  });
+
+  it("numbers the images the words name after the message's attachments", () => {
+    const html = render([{ kind: "image", ref: "r", media_type: "image/png" }, text(`see ${imageMention(shot)}`)], { live: false }, "user");
+    expect(numbers(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    expect(chips(html)).toEqual(["[Image #2]"]);
+  });
+
+  it("draws an image whose path holds Markdown's delimiters as its chip, in code too, and keeps them in the words around it", () => {
+    const odd = "/home/__tests__/.ovis/paste-20261103-065352-8f69b25b.png";
+    const html = render([text(`Explain ${imageMention(odd)}please, **really** and \` @${odd} \` or \`npm test\``)], { live: false }, "user");
+    expect(chips(html)).toEqual(["[Image #1]", "[Image #1]"]);
+    expect(html).toContain("<strong><span>really</span></strong>");
+    expect(html).toContain("<code>npm test</code>");
+    expect(bubble(html)).toBe("Explain [Image #1] please, really and  [Image #1]  or npm test");
+  });
+
+  it("draws an image named in a code block or display math as its chip too, the rest of the block as typed", () => {
+    const html = render([text(`run\n\n\`\`\`sh\nopen @${shot} now\n\`\`\`\n\n$$\nx = @${other}\n$$`)], { live: false }, "user");
+    expect(chips(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    const blocks = [...html.matchAll(/<pre class="hl-code"><code>(.*?)<\/code><\/pre>/gs)].map((match) => match[1]!.replace(/<[^>]*>/g, ""));
+    expect(blocks).toEqual(["open [Image #1] now", "x = [Image #2]"]);
+  });
+
+  it("shows a message that is only an image as its thumbnail, with no empty bubble", () => {
+    const html = render([text(imageMention(shot))], { live: false }, "user");
+    expect(numbers(html)).toEqual(["[Image #1]"]);
+    expect(html).not.toContain("chat-bubble");
+  });
+
+  describe("mounted", () => {
+    let page: Page;
+    beforeEach(() => { page = openPage(); });
+    afterEach(async () => { await page.close(); });
+
+    it("opens the chip's own image in the viewer the thumbnails open", async () => {
+      const opened: [string[], number][] = [];
+      const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`${imageMention(shot)}and ${imageMention(other)}`)] };
+      await page.render(createElement(SettingsProvider, { children: createElement(ImageViewerContext.Provider, {
+        value: (images, index) => { opened.push([images.map((image) => image.name), index]); },
+        children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }),
+      }) }));
+      const chip = [...page.container.querySelectorAll<HTMLButtonElement>(".markdown-image-chip")][1]!;
+      await act(async () => { chip.click(); });
+      expect(opened).toEqual([[[shot, other], 1]]);
+    });
+
+    it("keeps the other file paths of a plain code block naming an image openable", async () => {
+      const files: string[] = [];
+      const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`see\n\n\`\`\`text\nsee /work/src/app.ts and @${shot}\n\`\`\``)] };
+      await page.render(createElement(SettingsProvider, { children: createElement(OpenFileContext.Provider, { value: (path: string) => { files.push(path); },
+        children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }) }));
+      const code = page.container.querySelector("pre")!;
+      expect(code.querySelector(".markdown-image-chip")?.textContent).toBe("[Image #1]");
+      await act(async () => { code.querySelector<HTMLButtonElement>(".markdown-file")!.click(); });
+      expect(files).toEqual(["/work/src/app.ts"]);
+    });
+
+    it("opens an image named in a link's words as its own chip, beside the link, not the link", async () => {
+      const opened: number[] = [];
+      const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`check [ see @${shot} here ](https://example.com) and [**bold @${shot} too**](/work/a.ts)`)] };
+      await page.render(createElement(SettingsProvider, { children: createElement(ImageViewerContext.Provider, {
+        value: (_images, index) => { opened.push(index); },
+        children: createElement(OpenFileContext.Provider, { value: () => {},
+          children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }),
+      }) }));
+      const chips = [...page.container.querySelectorAll<HTMLButtonElement>(".markdown-image-chip")];
+      expect(chips.map((chip) => chip.closest("a, .markdown-file") === null)).toEqual([true, true]);
+      expect([...page.container.querySelectorAll("a")].map((link) => link.textContent?.trim())).toEqual(["see", "here"]);
+      expect([...page.container.querySelectorAll(".markdown-file strong")].map((label) => label.textContent?.trim())).toEqual(["bold", "too"]);
+      const chip = chips[0]!;
+      await act(async () => { chip.click(); });
+      expect(opened).toEqual([0]);
+    });
+
+    it("copies a code block naming an image with its path as typed", async () => {
+      const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+      try {
+        const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`see\n\n\`\`\`\nopen @${shot}\n\`\`\``)] };
+        await page.render(createElement(SettingsProvider, { children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }));
+        await act(async () => { page.container.querySelector<HTMLButtonElement>(".markdown-code-copy")!.click(); });
+        expect(copied).toHaveBeenCalledWith(`open @${shot}`);
+      } finally { copied.mockRestore(); }
+    });
   });
 });

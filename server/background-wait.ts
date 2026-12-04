@@ -75,6 +75,19 @@ export class BackgroundWait {
     return this.settle(pane);
   }
 
+  /**
+   * A count that rose while the pane was at rest, with no status between: a whole turn began and came to rest
+   * between two reads (a GJC transcript read at once), seen only in the work it left running. That rest is now.
+   * A pane with no status seen yet is a baseline, which starts no hold. Called before `running` takes the count.
+   */
+  restedUnseen(paneId: string, turnRunning: number, promptAt: number | null = null): void {
+    const pane = this.panes.get(paneId);
+    if (!pane?.statusSeen || pane.busy || turnRunning === 0) return;
+    // turnRunning excludes tasks started before the prompt. Even an unchanged count can
+    // therefore prove the new turn started work and came to rest between reads.
+    if (turnRunning > pane.turnRunning || (promptAt !== null && (pane.promptAt === null || promptAt > pane.promptAt))) pane.restAt = this.now();
+  }
+
   tick(): string[] {
     return [...this.panes].filter(([, pane]) => this.settle(pane)).map(([paneId]) => paneId);
   }

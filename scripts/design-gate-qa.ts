@@ -336,7 +336,7 @@ const pcLoad = (on: boolean): Surface => ({
   },
 });
 
-const SETTINGS_PAGES = ["appearance", "chat", "terminal", "alerts", "agents", "shortcuts", "devices", "experimental", "about"] as const;
+const SETTINGS_PAGES = ["appearance", "chat", "terminal", "alerts", "shortcuts", "agents", "permissions", "models", "usage", "browser", "environments", "devices", "experimental", "about"] as const;
 
 const SURFACES: Surface[] = [
   {
@@ -429,17 +429,13 @@ const SURFACES: Surface[] = [
     id: "new-workspace", pane: panes.api, query: "&new=workspace&demo_devices=empty",
     run: async (page) => { await page.locator(".agent-picker-trigger").waitFor(); await settle(page); },
   },
-  ...SETTINGS_PAGES.map((id): Surface => ({ id: `settings-${id}`, pane: panes.api, query: `&settings=${id}`, run: settingsPage })),
+  // a phone lists no Shortcuts page
+  ...SETTINGS_PAGES.map((id): Surface => ({ id: `settings-${id}`, ...(id === "shortcuts" ? { only: "desktop" as const } : {}), pane: panes.api, query: `&settings=${id}`, run: settingsPage })),
   {
     id: "sidebar", only: "desktop", pane: panes.api,
     run: async (page) => { await page.locator(".sidebar-shell").first().waitFor({ state: "visible" }); await settle(page); },
   },
   { id: "drawer-open", only: "phone", pane: panes.api, run: openDrawer },
-  {
-    id: "phone-inbox", only: "phone", plain: true, ready: ".mode-inbox", storage: { "ovis:phone-inbox": "true" },
-    // the inbox mode's list also stands while it says Loading…: measured once a row is drawn
-    run: async (page) => { await page.locator(".mode-inbox .inbox-item").first().waitFor(); await settle(page); },
-  },
   {
     id: "held-messages", pane: panes.web,
     storage: {
@@ -471,7 +467,7 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    id: "account-sign-in", pane: panes.api, query: "&settings=devices&section=account", stage: { account: ACCOUNT },
+    id: "account-sign-in", pane: panes.api, query: "&settings=environments&section=account", stage: { account: ACCOUNT },
     run: async (page, env) => {
       await settingsPage(page, env);
       const group = page.locator('.settings-dialog [data-section="account"]');
@@ -498,7 +494,7 @@ const SURFACES: Surface[] = [
     id: "terminal-view", pane: panes.flaky, view: "terminal",
     run: async (page, env) => {
       // Claude's screen ends on a dim (SGR 2) hint line; libghostty draws it as DOM rows over xterm's hidden ones
-      await page.waitForFunction(() => [...document.querySelectorAll(".pane-frame.is-current .ghostty-row, .pane-frame.is-current .xterm-rows > div")].some((row) => row.textContent?.includes("for shortcuts")));
+      await page.waitForFunction(() => [...document.querySelectorAll(".pane-frame.is-current .ghostty-row")].some((row) => row.textContent?.includes("for shortcuts")));
       await settle(page);
       env.steps.push("the Claude pane in the Terminal lens, its dim hint line drawn");
     },
@@ -559,7 +555,7 @@ const SURFACES: Surface[] = [
     run: async (page) => { await page.locator(".update-notice.is-line").first().waitFor(); await settle(page); },
   },
   {
-    id: "runtime-move", pane: panes.api, query: "&demo_runtime=both&settings=about&section=runtime", stage: { move: { plan: MOVE_PLAN } },
+    id: "runtime-move", pane: panes.api, query: "&demo_runtime=both&settings=environments&section=runtime", stage: { move: { plan: MOVE_PLAN } },
     run: openRuntimeMove,
   },
   {
@@ -626,7 +622,7 @@ function gateRuntime(): void {
   const OVERLAY = '.modal-scrim, [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"], [popover], #workspace-drawer.is-open';
   const MODAL = '.modal-scrim, [aria-modal="true"]';
   const BOOT = "#root > [role='status']";
-  // a terminal's text: xterm's own rows, or libghostty's rows drawn over them (lib/ghostty/overlay.ts)
+  // a terminal's text: libghostty's rows or the folded rows
   const TERMINAL = ".xterm, .ghostty-layer";
   let canvas: HTMLCanvasElement | null = null;
   const colors = new Map<string, RGBA>();

@@ -12,6 +12,8 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 
+import { BUILT_IN_LINK_BROWSER } from "../../../shared/browser-policy.ts";
+
 export interface LinkBrowser {
   id: string;
   name: string;
@@ -403,14 +405,34 @@ export async function findBrowsers(platform: NodeJS.Platform = process.platform,
   return program === null ? found : { ...found, browsers: [...found.browsers, agentBrowser(program)] };
 }
 
+/** What Settings lists: the browsers found, and Ovis's own built-in browser after them while its setting is on (the page names it in its language). */
+export function linkBrowserChoices(found: readonly LinkBrowser[], builtIn: boolean): { id: string; name: string }[] {
+  const listed = found.map(({ id, name }) => ({ id, name }));
+  return builtIn ? [...listed, { id: BUILT_IN_LINK_BROWSER, name: "Ovis" }] : listed;
+}
 
-export function readLinkBrowser(path: string): string | null {
+/** Whether Settings may choose `id`: the system default (null), a browser found, or the built-in one while it is on. */
+export function choosableLinkBrowser(id: unknown, found: readonly LinkBrowser[], builtIn: boolean): id is string | null {
+  if (id === null) return true;
+  if (id === BUILT_IN_LINK_BROWSER) return builtIn;
+  return typeof id === "string" && found.some((browser) => browser.id === id);
+}
+
+/** The browser saved in Settings: an id, null for the system default, undefined when none was ever chosen. */
+export function readLinkBrowser(path: string): string | null | undefined {
   try {
     const saved = JSON.parse(readFileSync(path, "utf8")) as { browser?: unknown } | null;
-    return typeof saved?.browser === "string" ? saved.browser : null;
+    if (typeof saved?.browser === "string") return saved.browser;
+    return saved?.browser === null ? null : undefined;
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+/** The browser web links open in: the one chosen in Settings, or, while nothing was ever chosen, the built-in browser when it is on. */
+export function linkBrowserFor(saved: string | null | undefined, builtIn: boolean): string | null {
+  if (saved !== undefined) return saved;
+  return builtIn ? BUILT_IN_LINK_BROWSER : null;
 }
 
 export function writeLinkBrowser(path: string, browser: string | null): void {

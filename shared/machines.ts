@@ -1,12 +1,22 @@
 import type { AgentRowTokens } from "./pane-tokens.ts";
 import type { SharedPreferences } from "./preferences.ts";
-import type { HealthAuth, SecuritySummary, ServerMessage, SessionSnapshot } from "./protocol.ts";
+import type { HealthAuth, LogoutWarning, SecuritySummary, ServerMessage, SessionSnapshot } from "./protocol.ts";
 import type { MoveStatus, MoveUnavailable } from "./runtime-move.ts";
 import type { SeenFinish } from "./seen.ts";
 
 export const LOCAL_MACHINE = "local";
+/**
+ * The desktop app's own window proves itself to the server it started with a secret made for each launch: the app hands
+ * it to the server in this environment variable and adds it to every request its own window sends there, in this header
+ * (app/electron/src/main.ts). Only such a request may sign for, open and drive the account PCs that window opened.
+ */
+export const WINDOW_SECRET_ENV = "OVIS_WINDOW_SECRET";
+export const WINDOW_SECRET_HEADER = "x-ovis-window";
+/** The roster ID of an account PC the own window opened: the same each time it opens it again (no other PC's starts so). */
+export const windowPcId = (serverId: string): string => `account-${serverId}`;
+export const isWindowPc = (machineId: string): boolean => machineId.startsWith("account-");
 export const BRIDGE_PROTOCOL = 1;
-export const REMOTE_BUNDLE_VERSION = "53";
+export const REMOTE_BUNDLE_VERSION = "59";
 export interface PaneTarget { machine_id: string; pane_id: string }
 export type MachineState = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
 export interface SshTarget {
@@ -33,6 +43,8 @@ export function pairedPc(machine: Pick<Machine, "kind">): boolean { return machi
 export function sessionMachineId(session: string | undefined): string {
   return session === undefined ? "session-default" : `session-name-${session}`;
 }
+/** The PC's relay ID as far as this server knows it: a relay PC's from its pairing, any other's from its own server. */
+export function pcServerId(machine: Pick<Machine, "relay" | "server_id">): string | undefined { return machine.relay?.server_id ?? machine.server_id; }
 export interface Machine {
   /** Read-only identity inherited from the local herdr catalog. */
   herdr_profile_id?: string;
@@ -42,6 +54,8 @@ export interface Machine {
   /** address: another PC's own Ovis added by its https address, paired as a device that drives it */
   /** session: another herdr session of this account on this PC, found while it runs (sessionMachineId) */
   kind: "local" | "ssh" | "relay" | "hc" | "address" | "session";
+  /** Last observation from the core's machine list, for PCs reached through hc. */
+  logout_warning?: LogoutWarning;
   target?: SshTarget;
   /** a PC added through the Ovis relay (no SSH): its relay ID and the relay it is reached through */
   relay?: { server_id: string; relay: string };
@@ -52,8 +66,15 @@ export interface Machine {
    * through the relay. Absent while it is not connected, and for other kinds of PC.
    */
   route?: "relay" | "direct";
-  /** a relay PC that admitted this server only to watch (another PC of the account joined through it): reads pass, writes are refused there */
+  /** on a direct `route`, which network carries it: Tailscale's, or the PC's own (`lan`). Absent otherwise, and from an older server. */
+  direct_via?: "lan" | "tailscale";
+  /** A relay PC that devices of this server may only watch. */
   view_only?: true;
+  /**
+   * The own desktop window drives this relay PC with its sign-in key. Absent when that PC admitted the key only to watch.
+   * Such a PC is listed to the own window alone (server/machine-events.ts).
+   */
+  own_window_drives?: true;
   /**
    * The PC's relay ID (server/relay/identity.ts) as its own server has it: the local PC's own, an SSH PC's
    * from its /api/health. Absent where that server has none, or is older. What a device turns its alerts off by.
@@ -154,12 +175,6 @@ export interface PcInstallJob {
   connect_job: string | null;
 }
 /**
- * POST /api/machines/:id/update, with an optional JSON body: `revision`, the offer's as shown. When the offer this
- * server holds names another release, nothing is installed: 409 `update_unavailable`. When the PC itself offers
- * another one by the time it is asked, the 202 update ends with `update_error` saying so, and nothing is installed.
- */
-export interface PcUpdateRequest { revision?: string }
-/**
  * POST /api/machines/:id/update: the update started; its steps show on the PC's `updating`. This and update-all are
  * this PC's owner's only (403 `forbidden` otherwise), and need the `X-Herdr-Update: 1` header.
  */
@@ -195,10 +210,6 @@ export type PcMoveStatus =
   | { state: "idle" | "waiting" | "done" }
   | Extract<MoveStatus, { state: "moving" }>
   | { state: "rolled_back" | "interrupted"; left: number };
-/** POST /api/machines/runtime/move-all: the revision of each PC's plan as the person previewed it. */
-export interface MoveAllRequest {
-  plans: { machine_id: string; revision: string }[];
-}
 /**
  * Its 202 answer: the PCs whose move started (each waits for its own busy panes), why the others did not,
  * and those whose answer never came: the start may have reached them, so their move status says.
@@ -240,6 +251,21 @@ export function pcAlertKey(machine: Pick<Machine, "name" | "relay" | "server_id"
 
 /** GET /api/machines: with ?verify_source_boot=<id>, also that PC's freshly proved boot id */
 export interface MachineRoster { machines: Machine[]; verified_source_boot?: { machine_id: string; boot_id: string } }
+
+/** POST /api/machines/:machine_id/forward: one TCP port on the SSH PC's localhost. */
+export interface MachineForwardRequest { readonly port: number; readonly bind?: string }
+/** The listener on the requested local loopback address (default 127.0.0.1), not a public URL. */
+export interface MachineForwardResponse { readonly url: string }
+
+/** An explicit local listener address, never a name to resolve or a wildcard. */
+export function isForwardBind(host: string): boolean {
+  return host === "[::1]" || /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host);
+}
+
+/** A hostname a browser uses for loopback. `localhost` names use the default listener. */
+export function isForwardLoopbackHost(host: string): boolean {
+  return isForwardBind(host) || /^(?:[a-z0-9-]+\.)*localhost$/i.test(host);
+}
 /**
  * The herdr behind a PC, as its bridge can serve it. terminal_attach is false on a Windows
  * host: herdr has no `terminal attach` there yet (herdrdev/herdr#4821), and it is false on
@@ -261,6 +287,11 @@ export interface HerdrIdentity {
   runtime?: "herdr-core";
   /** herdr-core only: which layout calls it answers (HerdrCoreLayout); absent, none */
   layout?: HerdrCoreLayout;
+  /**
+   * herdr-core only: this PC's own core (hc 0.1.23 or later, Linux or macOS) takes the shared `restoreLostScreen`
+   * setting, which the server writes into hc's settings file. Absent: the setting does nothing here.
+   */
+  restore_screen?: true;
 }
 
 /**
@@ -320,7 +351,11 @@ export interface HerdrCoreFacts {
   bundled_unused?: true;
 }
 export interface FoundHerdrSession { socket_path: string; session?: string; label: string }
-export interface FoundOvis { socket_path: string; runtime: "herdr-core" }
+/**
+ * `port`: the loopback port it answers on, to tell two on one PC apart (absent from a record saved before it was sent).
+ * `newer_than_app`: it runs a newer release than this app, which must be updated before it can connect.
+ */
+export interface FoundOvis { socket_path: string; runtime: "herdr-core"; port?: number; newer_than_app?: true }
 /** `install_ovis`: an account add over SSH found no Ovis of that PC's own there; installing Ovis there (PcInstallJob) is the way on */
 export type MachineAction = "connect" | "update_bridge" | "setup" | "bridge_conflict" | "windows_login" | "windows_start_failed" | "choose_herdr" | "install_ovis";
 /** `ovis`: the PC's own Ovis updates itself (Machine.remote_ovis); absent for a bridge this app installs */
@@ -364,9 +399,8 @@ export interface AccountAddRelay { phase: "off" | "connecting" | "online" | "err
 /**
  * POST /api/account/ssh-add's answer: that PC is in `account`; `relay` is null where its Ovis did not say (one from before
  * this), or where the take's answer was lost and a second inspect found that PC in the account (`unanswered`).
- * `list_joined`: the account keeps a signed list, and that PC joined it by this add (not one the list held already).
  */
-export interface AccountAddTaken { account: string; server_id: string; relay: AccountAddRelay | null; unanswered?: true; list_joined?: true }
+export interface AccountAddTaken { account: string; server_id: string; relay: AccountAddRelay | null; unanswered?: true }
 
 const RELAY_PHASES: readonly unknown[] = ["off", "connecting", "online", "error"];
 const RELAY_BLOCKS: readonly unknown[] = ["serve_only", "identity_unreadable", null];
@@ -454,20 +488,6 @@ export interface DevicePairedSeenEvent {
 /** What a comparison asks for (docs/account.md, "Negotiation"): pairing this PC only, or joining the account. */
 export type PairingIntent = "pc" | "account";
 /**
- * Where an add of this PC to an account that keeps a signed list stands (GET /api/account/list/add, this PC's own
- * window and CLI alone; server/account/list-add.ts `AddState` answers it). `number`: `digits` are on this PC's
- * screen until `until`, and the person says here whether the device adding the PC shows the same
- * (POST /api/account/list/add/confirm `{ digits, run }`, or `/cancel` `{ run }`).
- */
-export type ListAddState =
-  | { readonly state: "none" | "replaced" }
-  | { readonly state: "no_list"; readonly account: string }
-  | { readonly state: "waiting" | "confirmed"; readonly run: string; readonly account: string; readonly list: string; readonly until: string }
-  | { readonly state: "number"; readonly run: string; readonly account: string; readonly list: string; readonly digits: string; readonly until: string }
-  | { readonly state: "added"; readonly run: string; readonly account: string; readonly list: string }
-  | { readonly state: "ended"; readonly run: string; readonly account: string; readonly why: string };
-
-/**
  * An account join taken outside the pairing window, as this PC's own window lists it (GET /api/relay/joins): never its
  * digits, which the owner types from the new device's screen (POST /api/relay/join). `digits`: a first join, asked while
  * the PC had no member to approve it, which the owner compares and allows or declines by a tap there.
@@ -478,13 +498,6 @@ export interface OwnJoinRequest {
   asked_at: string;
   left_ms: number;
   digits?: string;
-  /** The join is let in by the account's signed list: an approval here is received at once, and the device is in only once its entry is in the list. */
-  list?: true;
-  /**
-   * A join into the account on a PC pinned to its list, from an app that knows no join into a list (an Ovis older than
-   * 0.5.10): this PC lets it in by nothing, so nothing is approved for it here; that app is updated, and asks again.
-   */
-  list_unknown?: true;
 }
 /**
  * A phone asking to pair through the relay by comparing digits (docs/relay.md): the six digits its
@@ -531,23 +544,6 @@ export interface RemotePairingRequest {
   vouched?: true;
   /** Derived by the receiving PC only after the joining server answered its channel-bound challenge. */
   proven_server_id?: string;
-  /**
-   * The join brought the new device's card for the account's signed list: the PC lets it in by an entry of the list,
-   * which its approver signs and places, never by the approval alone. Absent from an older server, or when false.
-   */
-  list?: true;
-  /**
-   * The new device's person said the digits match (its PAIR_CONFIRM reached the PC). For a join into the list the
-   * approver signs the device's entry only once this is true, so a device that gives up before it is nobody's
-   * member. Absent from an older server, or while it has not confirmed.
-   */
-  confirmed?: true;
-  /**
-   * A join this PC cannot let in: it lets devices in by its account's signed list, and the app that asks knows no join
-   * into a list (an Ovis older than 0.5.10). No approval decides it (409 `list_unknown`); a decline ends it. Absent from
-   * an older server, or when false.
-   */
-  list_unknown?: true;
 }
 
 export type MachineEvent = { type: "machines"; machines: Machine[] } | { type: "machine-message"; machine_id: string; message: ServerMessage }
@@ -612,4 +608,4 @@ export function machinePath(machineId: string, path: string): string {
 }
 
 /** The paths of a PC's own routes (its panes, workspaces and files), as `machinePath` spells them after `/api/`. */
-export const MACHINE_PROXY_PATH = /^(?:session|sessions\/(?:history|resume)|agents|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|prompt|prompt\/answer|turn\/(?:cancel(?:-children)?|release)|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:session|fap|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|turn\/(?:cancel(?:-children)?|release)|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|browser\/tabs(?:\/[A-Za-z0-9_-]{1,64}\/(?:picture|front|files(?:\/\d{1,2})?))?|browser\/results(?:\/[A-Za-z0-9_-]{1,64})?|browser\/own|browser\/steps|fs\/(?:stat|file|favicon|text))$/;

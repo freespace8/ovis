@@ -1,7 +1,8 @@
 import { afterEach, expect, it, jest } from "bun:test";
 import { MAX_ATTACHMENT_BYTES } from "../../shared/attachments.ts";
 import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
-import { AttachmentTooLargeError, ApiError, cancelUsageLogin, changeTelemetry, errorFrom, fetchAgentCatalog, fetchAgentKinds, fetchPaneSummaries, fetchTelemetry, SUMMARY_REQUEST_MS, movePaneBeside, requestRelay, swapPaneWith, uploadPaneImage, verifySourceBoot } from "./api.ts";
+import { AttachmentTooLargeError, ApiError, cancelUsageLogin, changeTelemetry, errorFrom, fapInterrupt, fetchAgentCatalog, fetchAgentKinds, fetchPanePromptState, fetchPaneSummaries, fetchTelemetry, SUMMARY_REQUEST_MS, movePaneBeside, requestRelay, swapPaneWith, uploadPaneImage, verifySourceBoot } from "./api.ts";
+import { chatReadDeadlineMs } from "./chatReadDeadline.ts";
 import { movingHerdrFocusOn } from "./followFocus.ts";
 import { setCurrentLanguage } from "./i18n.ts";
 import { DEFAULT_SETTINGS, telemetrySettingsSnapshot } from "./settings.ts";
@@ -26,6 +27,22 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   Object.defineProperties(AbortSignal, { any: abortSignalStatics.any!, timeout: abortSignalStatics.timeout! });
   jest.useRealTimers();
+});
+
+it.each([
+  ["an outcome", Response.json({ kind: "interrupted", session: "t7", outcome: "stopped" }), []],
+  ["unavailable", Response.json({ error: { code: "unavailable" } }), []],
+  // a dialog is open (Esc would answer it: Codex reads it as "No") or a person holds the session: no Stop key may go
+  ["waiting_human", Response.json({ error: { code: "waiting_human" } }), ["refused waiting_human"]],
+  ["taken_over", Response.json({ error: { code: "taken_over" } }), ["refused taken_over"]],
+  ["another refusal", Response.json({ error: { code: "unsupported" } }), ["key"]],
+  ["an older PC", Response.json({ error: { code: "not_found" } }, { status: 404 }), ["key"]],
+] as const)("a person's Stop through FAP answered with %s presses the Stop key only where FAP left it to the client", async (_answer, response, expected) => {
+  const requests: unknown[] = [], done: string[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => { requests.push([url, JSON.parse(String(init.body))]); return response.clone(); }) as typeof fetch;
+  await fapInterrupt("t7", "local", () => done.push("key"), (why) => done.push(`refused ${why}`));
+  expect(done).toEqual([...expected]);
+  expect(requests).toEqual([["/api/fap", { contract: "fap/1", verb: "interrupt", args: { session: "t7" } }]]);
 });
 
 it("reports a refused cancellation instead of allowing a terminal handoff", async () => {
@@ -120,14 +137,14 @@ it("refuses a 40 MiB file in the browser with the 32 MB limit named, before uplo
   expect(MAX_ATTACHMENT_BYTES).toBe(32 * 1024 * 1024);
 });
 
-it("uploads an iPhone's HEIC photo as the JPEG the browser drew, scaled to 4096 a side and never up", async () => {
+it("uploads an iPhone's HEIC or JPEG photo as the JPEG the browser drew, scaled to 2048 a side and never up", async () => {
   const bodies: { content_type: string; name: string; data_base64: string }[] = [];
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {
     bodies.push(JSON.parse(String(init?.body)));
     return Response.json({ ok: true, path: "/work/.ovis/paste-20261123-212127-ee17a8b2.jpg" });
   }) as typeof fetch;
-  const drawn: number[][] = [], types: string[] = [], revoked: string[] = [];
-  const sizes: [number, number][] = [[8064, 6048], [4032, 3024]];
+  const drawn: number[][] = [], encoded: unknown[][] = [], revoked: string[] = [];
+  const sizes: [number, number][] = [[8064, 6048], [4032, 3024], [1024, 768]];
   const saved = { Image: globalThis.Image, document: globalThis.document, createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
   Object.assign(globalThis, {
     // a browser's image has no size until it is decoded
@@ -135,25 +152,28 @@ it("uploads an iPhone's HEIC photo as the JPEG the browser drew, scaled to 4096 
     document: { createElement: () => ({
       width: 0, height: 0,
       getContext() { return { drawImage: (_image: unknown, ...box: number[]) => drawn.push(box) }; },
-      toBlob(resolve: (blob: Blob) => void, type: string) { types.push(type); resolve(new Blob(["jpeg"], { type: "image/jpeg" })); },
+      toBlob(resolve: (blob: Blob) => void, ...format: unknown[]) { encoded.push(format); resolve(new Blob(["jpeg"], { type: "image/jpeg" })); },
     }) },
   });
   URL.createObjectURL = () => "blob:photo";
   URL.revokeObjectURL = (url: string) => { revoked.push(url); };
   const stillHeic = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0, 0, 0, 0, 0x6d, 0x69, 0x66, 0x31, 0x68, 0x65, 0x69, 0x63]);
   try {
-    for (const name of ["IMG_0001.HEIC", "IMG_0002.HEIC"]) {
-      expect(await uploadPaneImage("p1", new File([stillHeic], name, { type: "image/heic" }))).toBe("/work/.ovis/paste-20261123-212127-ee17a8b2.jpg");
-    }
+    const paths = [
+      await uploadPaneImage("p1", new File([stillHeic], "IMG_0001.HEIC", { type: "image/heic" })),
+      await uploadPaneImage("p1", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "IMG_3718.jpeg", { type: "image/jpeg" })),
+      await uploadPaneImage("p1", new File([stillHeic], "IMG_0002.HEIC", { type: "image/heic" })),
+    ];
+    expect(paths).toEqual(Array(3).fill("/work/.ovis/paste-20261123-212127-ee17a8b2.jpg"));
   } finally {
     Object.assign(globalThis, { Image: saved.Image, document: saved.document });
     URL.createObjectURL = saved.createObjectURL;
     URL.revokeObjectURL = saved.revokeObjectURL;
   }
-  expect(drawn).toEqual([[0, 0, 4096, 3072], [0, 0, 4032, 3024]]);
-  expect(types).toEqual(["image/jpeg", "image/jpeg"]);
-  expect(revoked).toEqual(["blob:photo", "blob:photo"]);
-  expect(bodies.map(({ content_type, name, data_base64 }) => [content_type, name, atob(data_base64)])).toEqual([["image/jpeg", "IMG_0001.jpg", "jpeg"], ["image/jpeg", "IMG_0002.jpg", "jpeg"]]);
+  expect(drawn).toEqual([[0, 0, 2048, 1536], [0, 0, 2048, 1536], [0, 0, 1024, 768]]);
+  expect(encoded).toEqual(Array(3).fill(["image/jpeg", 0.85]));
+  expect(revoked).toEqual(["blob:photo", "blob:photo", "blob:photo"]);
+  expect(bodies.map(({ content_type, name, data_base64 }) => [content_type, name, atob(data_base64)])).toEqual([["image/jpeg", "IMG_0001.jpg", "jpeg"], ["image/jpeg", "IMG_3718.jpg", "jpeg"], ["image/jpeg", "IMG_0002.jpg", "jpeg"]]);
 });
 
 it("falls back to the original HEIC file without encoding a blank JPEG when canvas 2D context is unavailable", async () => {
@@ -251,6 +271,25 @@ it("gives up a summary request a stalled PC holds after SUMMARY_REQUEST_MS, as a
     jest.advanceTimersByTime(1);
     expect(await answer).toMatchObject({ name: "AbortError" });
   } finally { jest.useRealTimers(); }
+});
+
+it("gives up a stalled prompt read so chat can poll again", async () => {
+  jest.useFakeTimers();
+  const requests = heldFetch();
+  const machine = "stalled-pc";
+  const read = fetchPanePromptState("w1:p1", machine).catch((error: unknown) => error);
+  const request = requests[0];
+  if (request === undefined) throw new Error("Expected a prompt request");
+  try {
+    jest.advanceTimersByTime(chatReadDeadlineMs(machine) - 1);
+    expect(request.signal.aborted).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(request.signal.aborted).toBe(true);
+    expect(await read).toMatchObject({ name: "TimeoutError" });
+  } finally {
+    request.answer(Response.json({ prompt: null }));
+    await read;
+  }
 });
 
 it("asks a PC for its panes' summaries, and answers null each time a bridge has no summary route", async () => {

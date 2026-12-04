@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createElement, useRef, useState } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, createElement, useRef, useState } from "react";
+import { openPage, type Page } from "./page.fixture.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { AppLink, LinkNote } from "./deepLink.ts";
 import { linkTarget, type NotificationTarget } from "./notificationTarget.ts";
@@ -8,12 +8,12 @@ import { getTransport, setTransport } from "./transport.ts";
 import { useNotificationTargets, useSelectTarget } from "./useSelection.ts";
 
 describe("a desktop link's landing", () => {
-  let saved: PropertyDescriptor | undefined;
-  let renderer: ReactTestRenderer | undefined;
+  let page: Page;
   let take: (target: NotificationTarget) => void;
   let pending: { current: AppLink | null };
   let selected: [string, string | null, string | undefined][];
   let waits: number;
+  let landings: number;
 
   const roster = [{
     id: "local",
@@ -26,17 +26,14 @@ describe("a desktop link's landing", () => {
   }] as unknown as Machine[];
 
   beforeEach(() => {
-    saved = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-    Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+    page = openPage();
     selected = [];
     waits = 0;
+    landings = 0;
   });
 
   afterEach(async () => {
-    await act(async () => { renderer?.unmount(); });
-    renderer = undefined;
-    if (saved) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved);
-    else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+    await page.close();
   });
 
   async function mount(machines: Machine[]): Promise<void> {
@@ -53,11 +50,11 @@ describe("a desktop link's landing", () => {
       const selectTargetRef = useRef((machineId: string, paneId: string | null, view?: string) => { selected.push([machineId, paneId, view]); pendingLink.current = null; });
       take = useNotificationTargets({
         machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick,
-        load: async () => {}, onLinkWait: () => { waits += 1; },
+        load: async () => {}, onLinkWait: () => { waits += 1; }, onLanding: () => { landings += 1; },
       } as Parameters<typeof useNotificationTargets>[0]).takeNotificationTarget;
       return null;
     }
-    await act(async () => { renderer = create(createElement(Probe)); });
+    await page.render(createElement(Probe));
   }
 
   it("selects a pane the roster lists in the link's workspace", async () => {
@@ -99,6 +96,13 @@ describe("a desktop link's landing", () => {
     expect(pending.current?.workspaceSlug).toBe("beta");
   });
 
+  it("has what lies over the pane give way to a link that waits, once though the link comes again (#3971)", async () => {
+    await mount(roster);
+    await act(async () => { take(linkTarget("?ws=3&pane=t3&view=terminal")!); });
+    await act(async () => { take(linkTarget("?ws=3&pane=t3&view=terminal")!); });
+    expect([waits, landings]).toEqual([1, 1]);
+  });
+
   it("lands a tapped notification as before: a listed pane by its id", async () => {
     await mount(roster);
     await act(async () => { take({ machine_id: "local", pane_id: "t3", view: "chat", workspace_id: "3" }); });
@@ -109,8 +113,7 @@ describe("a desktop link's landing", () => {
 
 describe("a desktop link to a pane the cached roster lacks", () => {
   const transport = getTransport();
-  let saved: PropertyDescriptor | undefined;
-  let renderer: ReactTestRenderer | undefined;
+  let page: Page;
   let take: (target: NotificationTarget) => void;
   let pick: (machineId: string, paneId: string | null) => void;
   let shown: { pane: string | null; note: LinkNote | "copied" | null };
@@ -138,18 +141,14 @@ describe("a desktop link to a pane the cached roster lacks", () => {
   }
 
   beforeEach(() => {
-    saved = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-    Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+    page = openPage();
     misses = 0;
     reads = 0;
   });
 
   afterEach(async () => {
-    await act(async () => { renderer?.unmount(); });
-    renderer = undefined;
+    await page.close();
     setTransport(transport);
-    if (saved) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved);
-    else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   });
 
   async function mount(): Promise<void> {
@@ -190,7 +189,7 @@ describe("a desktop link to a pane the cached roster lacks", () => {
       shown = { pane: selectedPaneId, note: headerNote };
       return null;
     }
-    await act(async () => { renderer = create(createElement(Probe)); });
+    await page.render(createElement(Probe));
   }
 
   async function open(query: string): Promise<void> {

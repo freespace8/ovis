@@ -289,6 +289,188 @@ it("Linux defers a candidate digit and sends input once, with or without keypres
   expect(e.sent).toEqual(["你", "好"]);
 });
 
+// Recorded on macOS 27, Chrome 158, Pinyin - Simplified (#5122): the second " of “” keeps the key's own
+// character in keydown, and only its keypress and insertion carry the input method's. A plain layout's comma
+// has the same shape with its own character throughout.
+for (const [key, keyCode, text] of [['"', 222, "”"], [",", 188, ","]] as const) {
+  it(`sends the character a macOS input method put in for a key once: ${key} as ${text}`, () => {
+    const e = fixture({ platform: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36" } });
+    editors.push(e);
+    const { textarea } = e.term;
+    const shiftKey = key === '"';
+    // a browser gives a canceled keydown no keypress, and a canceled keypress no insertion
+    if (!dispatch(textarea, "keydown", { key, keyCode, shiftKey }).defaultPrevented
+      && !dispatch(textarea, "keypress", { key, charCode: text.charCodeAt(0), shiftKey }).defaultPrevented) {
+      dispatch(textarea, "beforeinput", { inputType: "insertText", data: text });
+      textarea.value = text;
+      textarea.selectionStart = textarea.selectionEnd = text.length;
+      dispatch(textarea, "input", { inputType: "insertText", data: text });
+    }
+    dispatch(textarea, "keyup", { key, keyCode, shiftKey });
+    jest.runAllTimers();
+    expect(e.sent).toEqual([text]);
+    // as when keydown sent the key: the textarea holds none of what the pty already has
+    expect(textarea.value).toBe("");
+  });
+}
+
+// Recorded on macOS 27, Chrome 158 (#5122): an input method that pairs symbols commits （） for ( and puts the caret between
+// them with no key of its own (Chrome's second keydown carries the move, only selectionchange shows it). Then Pinyin
+// composes 你好 in the pair and its comma goes out from its keypress. Main sent （）好），.
+function pairedEditor(applicationCursorKeys = false) {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36" } });
+  editors.push(e);
+  e.modes.applicationCursorKeys = applicationCursorKeys;
+  const { textarea } = e.term;
+  const value = (text: string, caret = text.length) => {
+    textarea.value = text;
+    textarea.selectionStart = textarea.selectionEnd = caret;
+  };
+  const pair = () => {
+    const head = textarea.value.substring(0, textarea.selectionStart);
+    const paired = head + "（）" + textarea.value.substring(textarea.selectionEnd);
+    dispatch(textarea, "keydown", { key: "Shift", keyCode: 16, shiftKey: true });
+    dispatch(textarea, "keydown", { key: "(", keyCode: 229, shiftKey: true });
+    dispatch(textarea, "beforeinput", { inputType: "insertText", data: "（）" });
+    value(paired, head.length + 2);
+    dispatch(textarea, "input", { inputType: "insertText", data: "（）" });
+    dispatch(textarea, "keyup", { key: "(", keyCode: 57, shiftKey: true });
+    if (!dispatch(textarea, "keydown", { key: "(", keyCode: 57, shiftKey: true }).defaultPrevented) value(paired, head.length + 1);
+    dispatch(textarea, "selectionchange");
+    dispatch(textarea, "keyup", { key: "(", keyCode: 57, shiftKey: true });
+    dispatch(textarea, "keyup", { key: "Shift", keyCode: 16 });
+    jest.runAllTimers();
+  };
+  const compose = (keys: string, text: string) => {
+    const head = textarea.value.substring(0, textarea.selectionStart);
+    const tail = textarea.value.substring(textarea.selectionEnd);
+    dispatch(textarea, "keydown", { key: keys[0], keyCode: 229 });
+    dispatch(textarea, "compositionstart");
+    for (const preedit of [...[...keys].map((_, i) => keys.slice(0, i + 1)), text]) {
+      dispatch(textarea, "compositionupdate", { data: preedit });
+      dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data: preedit, isComposing: true });
+      value(head + preedit + tail, head.length + preedit.length);
+      dispatch(textarea, "input", { inputType: "insertCompositionText", data: preedit, isComposing: true });
+      dispatch(textarea, "selectionchange");
+      jest.runOnlyPendingTimers();
+    }
+    dispatch(textarea, "compositionend", { data: text });
+    dispatch(textarea, "selectionchange");
+    jest.runAllTimers();
+  };
+  const comma = () => {
+    if (!dispatch(textarea, "keydown", { key: "，", keyCode: 188 }).defaultPrevented
+      && !dispatch(textarea, "keypress", { key: "，", charCode: 0xff0c }).defaultPrevented) {
+      value(textarea.value.substring(0, textarea.selectionStart) + "，" + textarea.value.substring(textarea.selectionEnd), textarea.selectionStart + 1);
+      dispatch(textarea, "input", { inputType: "insertText", data: "，" });
+    }
+    dispatch(textarea, "keyup", { key: "，", keyCode: 188 });
+    jest.runAllTimers();
+  };
+  return { ...e, textarea, value, pair, compose, comma };
+}
+
+it("moves the pty cursor into a pair an input method put the caret in, and types there", () => {
+  const e = pairedEditor();
+  e.pair();
+  e.compose("nihao", "你好");
+  e.comma();
+  expect(e.sent).toEqual(["（）", "\x1b[D", "你好", "，"]);
+  // the next pair inside the first: its own caret move, in application cursor mode too
+  const app = pairedEditor(true);
+  app.pair();
+  app.pair();
+  expect(app.sent).toEqual(["（）", "\x1bOD", "（）", "\x1bOD"]);
+});
+
+it("sends a caret moved forward over the closing symbol as a right arrow, and a longer move one arrow at a time", () => {
+  const e = pairedEditor();
+  e.pair();
+  e.value("（）", 2);
+  dispatch(e.textarea, "selectionchange");
+  e.value("（）", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["（）", "\x1b[D", "\x1b[C", "\x1b[D", "\x1b[D"]);
+});
+
+it("moves the pty cursor for a pair committed with the caret already between, before a composition that begins there", () => {
+  const e = pairedEditor();
+  dispatch(e.textarea, "keydown", { key: "(", keyCode: 229 });
+  dispatch(e.textarea, "beforeinput", { inputType: "insertText", data: "（）" });
+  e.value("（）", 1);
+  dispatch(e.textarea, "input", { inputType: "insertText", data: "（）" });
+  dispatch(e.textarea, "keyup", { key: "(", keyCode: 57 });
+  jest.runAllTimers();
+  // its selectionchange still queued when the next composition begins
+  e.compose("nihao", "你好");
+  expect(e.sent).toEqual(["（）", "\x1b[D", "你好"]);
+});
+
+it("sends no move for a caret a shortcut moves over composed text (Cmd+Left)", () => {
+  const e = pairedEditor();
+  e.compose("nihao", "你好");
+  if (!dispatch(e.textarea, "keydown", { key: "ArrowLeft", keyCode: 37, metaKey: true }).defaultPrevented) e.value("你好", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["你好"]);
+});
+
+it("Safari measures a key's still open 229 edit from the caret the input method moved", () => {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  const insert = (data: string, value: string, caret: number) => {
+    dispatch(textarea, "beforeinput", { inputType: "insertText", data });
+    textarea.value = value;
+    textarea.selectionStart = textarea.selectionEnd = caret;
+    dispatch(textarea, "input", { inputType: "insertText", data });
+  };
+  dispatch(textarea, "keydown", { keyCode: 229 });
+  insert("（）", "（）", 2);
+  textarea.selectionStart = textarea.selectionEnd = 1;
+  dispatch(textarea, "selectionchange");
+  insert("x", "（x）", 2);
+  dispatch(textarea, "keyup", { keyCode: 229 });
+  jest.runAllTimers();
+  expect(e.sent).toEqual(["（）", "\x1b[D", "x"]);
+});
+
+it("sends no move for a caret over text no edit put in the textarea", () => {
+  const e = pairedEditor();
+  // iOS's held-Backspace space, a copy's selection: put there without an edit, never sent
+  e.value(" ", 1);
+  dispatch(e.textarea, "selectionchange");
+  e.value(" ", 0);
+  dispatch(e.textarea, "selectionchange");
+  // a key typed after that space: only it reached the pty, so a move over the space too is no input method's
+  dispatch(e.textarea, "beforeinput", { inputType: "insertText", data: "x" });
+  e.value(" x", 2);
+  dispatch(e.textarea, "input", { inputType: "insertText", data: "x" });
+  e.value(" x", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["x"]);
+  e.sent.length = 0;
+  e.value("");
+  e.pair();
+  e.textarea.value = "copied";
+  dispatch(e.textarea, "selectionchange");
+  e.value("copied", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["（）", "\x1b[D"]);
+});
+
+it("Linux sends a multi-character candidate picked before the keyup of a punctuation key", () => {
+  const e = fixture({ platform: { platform: "Linux x86_64", userAgent: "Chrome/130.0" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  dispatch(textarea, "keydown", { key: ".", keyCode: 190 });
+  dispatch(textarea, "keypress", { key: ".", charCode: 46 });
+  dispatch(textarea, "keydown", { key: "3", keyCode: 51 });
+  dispatch(textarea, "input", { inputType: "insertText", data: "的地" });
+  dispatch(textarea, "keyup", { key: ".", keyCode: 190 });
+  dispatch(textarea, "keyup", { key: "3", keyCode: 51 });
+  expect(e.sent).toEqual([".", "的地"]);
+});
+
 it("clamps the textarea to the visible screen and aligns the clipped preedit to its end", () => {
   const e = fixture({ cursor: { x: 12, y: 4 } });
   editors.push(e);
@@ -314,4 +496,318 @@ it("disposal discards a commit deferred by compositionend", () => {
   e.term.dispose();
   jest.runAllTimers();
   expect(e.sent).toEqual([]);
+});
+
+describe("iOS third-party keyboard IPC-delayed keyCode 229 input", () => {
+  it("delivers insertText that arrives in a later IPC turn after keydown(229) and setTimeout(0)", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "你好", keyCode: 229 });
+    // The 0ms fallback fires before the keyboard extension delivers beforeinput/input across IPC.
+    jest.runAllTimers();
+    expect(sent).toEqual([]);
+    edit("insertText", "你好", "你好");
+    dispatch(textarea, "keyup", { key: "你好", keyCode: 229 });
+    jest.runAllTimers();
+    expect(sent).toEqual(["你好"]);
+
+    // Subsequent ASCII / TUI trigger characters arriving the same way send once each without clearing textarea.
+    dispatch(textarea, "keydown", { key: "/", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "/", "你好/");
+    dispatch(textarea, "keyup", { key: "/", keyCode: 229 });
+    expect(sent).toEqual(["你好", "/"]);
+    expect(textarea.value).toBe("你好/");
+  });
+
+  it("delivers delayed suffix replacement edits with code-point DEL diffs instead of hijacking them as dictation", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "hi ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "hi ", "hi ");
+    dispatch(textarea, "keyup", { key: "hi ", keyCode: 229 });
+
+    // Suffix replacement (collapsed caret at end, matching dictation's caret check, but armed by keydown 229)
+    dispatch(textarea, "keydown", { key: ". ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertReplacementText", ". ", "hi. ");
+    dispatch(textarea, "keyup", { key: ". ", keyCode: 229 });
+    expect(sent).toEqual(["hi ", "\x7f. "]);
+  });
+
+  it("forwards every edit of one keydown(229): a delete then an insertion", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "hi ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "hi ", "hi ");
+    dispatch(textarea, "keyup", { key: "hi ", keyCode: 229 });
+
+    // A double-space period: the keyboard deletes the space, then inserts ". ".
+    dispatch(textarea, "keydown", { key: " ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("deleteContentBackward", null, "hi");
+    edit("insertText", ". ", "hi. ");
+    dispatch(textarea, "keyup", { key: " ", keyCode: 229 });
+    jest.runAllTimers();
+    expect(sent).toEqual(["hi ", "\x7f", ". "]);
+  });
+
+  it("delivers overlapping rapid keydown(229) bursts without dropping or duplicating trailing chunks", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "今天", keyCode: 229 });
+    dispatch(textarea, "keydown", { key: "天气", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "今天", "今天");
+    dispatch(textarea, "keyup", { key: "今天", keyCode: 229 });
+    edit("insertText", "天气", "今天天气");
+    dispatch(textarea, "keyup", { key: "天气", keyCode: 229 });
+    jest.runAllTimers();
+    expect(sent).toEqual(["今天", "天气"]);
+  });
+
+  it("sends CR and clears textarea on delayed insertLineBreak after keydown(229)", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "ls", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "ls", "ls");
+    dispatch(textarea, "keyup", { key: "ls", keyCode: 229 });
+
+    dispatch(textarea, "keydown", { key: "Enter", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertLineBreak", null, "ls\n");
+    dispatch(textarea, "keyup", { key: "Enter", keyCode: 229 });
+    expect(sent).toEqual(["ls", "\r"]);
+    expect(textarea.value).toBe("");
+  });
+
+  it("clears an unused keydown(229) on keyup so later Apple dictation still buffers normally", () => {
+    const { term, textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "Process", keyCode: 229 });
+    jest.runAllTimers();
+    dispatch(textarea, "keyup", { key: "Process", keyCode: 229 });
+
+    // Apple native dictation has no keydown of its own; it must still buffer until commit.
+    edit("insertReplacementText", "thi", "thi");
+    edit("insertReplacementText", "this is", "this is");
+    expect(sent).toEqual([]);
+    term.paste("!");
+    expect(sent).toEqual(["this is", "!"]);
+  });
+
+  for (const delayed of [true, false]) {
+    it(`sends a whole-string keypress after keydown(229) once (delayed: ${delayed})`, () => {
+      const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      dispatch(textarea, "keydown", { key: "你好", keyCode: 229 });
+      if (delayed) jest.runAllTimers();
+      dispatch(textarea, "keypress", { key: "你好", charCode: 20320 });
+      edit("insertText", "你好", "你好");
+      dispatch(textarea, "keyup", { key: "你好", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["你好"]);
+    });
+  }
+
+  for (const delayed of [true, false]) {
+    it(`sends a one-character keypress after keydown(229) once (delayed: ${delayed})`, () => {
+      const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      dispatch(textarea, "keydown", { key: "/", keyCode: 229 });
+      if (delayed) jest.runAllTimers();
+      dispatch(textarea, "keypress", { key: "/", charCode: 47 });
+      edit("insertText", "/", "/");
+      dispatch(textarea, "keyup", { key: "/", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["/"]);
+    });
+  }
+
+  for (const keyups of [0, 1]) {
+    it(`buffers Apple dictation after keydown(229)s whose keyups were lost (keyups: ${keyups} of 3)`, () => {
+      const { term, textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      for (let i = 0; i < 3; i++) dispatch(textarea, "keydown", { key: "x", keyCode: 229 });
+      jest.runAllTimers();
+      edit("insertText", "x", "x");
+      for (let i = 0; i < keyups; i++) dispatch(textarea, "keyup", { key: "x", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["x"]);
+
+      // The user starts dictating a few seconds later.
+      jest.advanceTimersByTime(3000);
+      edit("insertReplacementText", "thi", "xthi");
+      edit("insertReplacementText", "this", "xthis");
+      expect(sent).toEqual(["x"]);
+      term.paste("!");
+      expect(sent).toEqual(["x", "this", "!"]);
+    });
+  }
+
+  it("does not double-send when input arrives synchronously before setTimeout(0)", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "ok", keyCode: 229 });
+    edit("insertText", "ok", "ok");
+    dispatch(textarea, "keyup", { key: "ok", keyCode: 229 });
+    jest.runAllTimers();
+    expect(sent).toEqual(["ok"]);
+  });
+});
+
+describe("a key-bar key over a composition (commitNow, flushCommits, markCompositionSent)", () => {
+  // a preedit under way: the updates arrive, the input method has not ended it
+  function preedit(e: ReturnType<typeof editor>, text: string) {
+    const prefix = e.textarea.value;
+    e.event("keydown", { keyCode: 229 });
+    e.event("compositionstart");
+    e.event("compositionupdate", { data: text });
+    e.value(prefix + text);
+    e.event("input", { inputType: "insertCompositionText", data: text, isComposing: true });
+  }
+
+  it("sends the whole preedit once, before the key, even before the update's timer ran, and not again at its end", () => {
+    const e = editor();
+    preedit(e, "가나");
+    e.helper.commitNow();
+    e.sent.push("<key>");
+    e.event("compositionend", { data: "가나" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["가나", "<key>"]);
+  });
+
+  it("sends a commit the input method ended but whose deferred send has not run yet, before the key", () => {
+    const e = editor();
+    preedit(e, "가");
+    e.event("compositionend", { data: "가" });
+    e.helper.commitNow();
+    e.sent.push("<key>");
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["가", "<key>"]);
+  });
+
+  it("counts a composed letter as sent, keeps the commit before it, and sends what is composed after it", () => {
+    const e = editor();
+    preedit(e, "가");
+    e.event("compositionend", { data: "가" });
+    preedit(e, "c");
+    expect(e.helper.unsentComposition()).toBe("c");
+    e.helper.flushCommits();
+    e.sent.push("<chord>");
+    e.helper.markCompositionSent();
+    e.event("compositionupdate", { data: "cd" });
+    e.value("가cd");
+    e.event("compositionend", { data: "cd" });
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["가", "<chord>", "d"]);
+    expect(e.helper.unsentComposition()).toBe("");
+  });
+});
+
+// Samsung Keyboard types each Latin letter as keydown(229) and insertText (its on-device trace in stablyai/orca#50460)
+// and composes the word before the caret again, on space or for a suggestion. Android's setComposingRegion reaches
+// Blink as a compositionstart with no data and an update naming the word (SetCompositionFromExistingText); a
+// composition over a selected range (Chrome 133 on Android 16, Input.imeSetComposition) starts with it selected.
+// Chrome selects the composition's range before each edit of it.
+describe("a composition an Android keyboard starts on the word it already let out", () => {
+  function samsung() {
+    const e = fixture({ platform: { platform: "Linux armv8l", userAgent: "Mozilla/5.0 (Linux; Android 16) Chrome/133.0.0.0 Mobile Safari/537.36" } });
+    editors.push(e);
+    const { textarea } = e.term;
+    const set = (value: string, start = value.length, end = start) => {
+      textarea.value = value;
+      textarea.selectionStart = start;
+      textarea.selectionEnd = end;
+    };
+    const letter = (data: string) => {
+      dispatch(textarea, "keydown", { key: "Unidentified", keyCode: 229 });
+      dispatch(textarea, "beforeinput", { inputType: "insertText", data });
+      set(textarea.value + data);
+      dispatch(textarea, "input", { inputType: "insertText", data });
+      dispatch(textarea, "keyup", { key: "Unidentified", keyCode: 229 });
+      jest.runAllTimers();
+    };
+    // the keyboard composes the word before the caret again, then edits it; what the composition view drew after each step
+    const recompose = (word: string, edits: string[], shape: "region" | "selected", end = true) => {
+      const head = textarea.value.slice(0, textarea.value.length - word.length);
+      const drawn: string[] = [];
+      if (shape === "selected") {
+        set(textarea.value, head.length, textarea.value.length);
+        dispatch(textarea, "compositionstart", { data: word });
+      } else {
+        dispatch(textarea, "compositionstart", { data: "" });
+        if (word) {
+          dispatch(textarea, "compositionupdate", { data: word });
+          drawn.push(e.view.textContent ?? "");
+        }
+      }
+      for (const data of edits) {
+        set(textarea.value, head.length, textarea.value.length);
+        dispatch(textarea, "compositionupdate", { data });
+        dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data, isComposing: true });
+        set(head + data);
+        dispatch(textarea, "input", { inputType: "insertCompositionText", data, isComposing: true });
+        drawn.push(e.view.textContent ?? "");
+        jest.runOnlyPendingTimers();
+      }
+      if (end) dispatch(textarea, "compositionend", { data: edits.at(-1) ?? word });
+      return drawn;
+    };
+    return { e, textarea, letter, recompose };
+  }
+
+  for (const shape of ["region", "selected"] as const) {
+    it(`draws and sends only what follows the word, when Korean goes on from an English word (${shape})`, () => {
+      const { e, letter, recompose } = samsung();
+      for (const data of "hello") letter(data);
+      const drawn = recompose("hello", ["hello\u314e", "hello\ud558", "hello\ud55c"], shape);
+      letter(" ");
+      expect(drawn.filter(Boolean)).toEqual(["\u314e", "\ud558", "\ud55c"]);
+      expect(e.sent.join("")).toBe("hello\ud55c ");
+    });
+  }
+
+  it("draws and sends nothing for the word checked again on space, nor DELs for a suggestion that changed it", () => {
+    const { e, letter, recompose } = samsung();
+    for (const data of "helo") letter(data);
+    expect(recompose("helo", [], "region")).toEqual([""]);
+    jest.runAllTimers();
+    expect(recompose("helo", ["hello"], "region")).toEqual(["", ""]);
+    letter(" ");
+    expect(e.sent.join("")).toBe("helo ");
+  });
+
+  it("sends what follows the word once when a key-bar key commits it before the keyboard does", () => {
+    const { e, letter, recompose } = samsung();
+    for (const data of "hello") letter(data);
+    recompose("hello", ["hello\ud55c"], "region", false);
+    e.term.commitComposition();
+    expect(e.sent.join("")).toBe("hello\ud55c");
+    dispatch(e.term.textarea, "compositionend", { data: "hello\ud55c" });
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("hello\ud55c");
+  });
+
+  it("takes nothing over from a right-click's selection, which the pty never got", () => {
+    const { e, textarea } = samsung();
+    Object.assign(e.host, { selectionText: () => "status" });
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    // what textarea.select() does in a browser
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = textarea.value.length;
+    dispatch(textarea, "compositionstart", { data: "status" });
+    dispatch(textarea, "compositionupdate", { data: "status!" });
+    dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data: "status!", isComposing: true });
+    expect(e.view.textContent).toBe("status!");
+  });
+
+  it("sends a word whose commit is still deferred before a composition takes it over", () => {
+    const { e, recompose } = samsung();
+    recompose("", ["\ud55c", "\ud55c\uae00"], "region");
+    recompose("\ud55c\uae00", ["\ud55c\uae00\u314e"], "region");
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("\ud55c\uae00\u314e");
+  });
+
+  it("leaves a composition begun where an emptied one began to its own commit", () => {
+    const { e, recompose } = samsung();
+    recompose("", ["\u314e", ""], "region");
+    recompose("", ["x", "y"], "region");
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["y"]);
+  });
 });

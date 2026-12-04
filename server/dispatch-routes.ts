@@ -19,7 +19,7 @@ export const LOCAL_DRIVE_POSTS: readonly string[] = [
   "pane/input", "pane/keys", "pane/find", "pane/scroll", "pane/rename", "pane/close", "pane/image",
   "pane/split", "pane/zoom", "pane/swap", "pane/move", "pane/resize", "pane/clear", "pane/focus",
   "pane/prompt/answer", "layout/ratio", "workspace/create", "workspace/rename", "workspace/close",
-  "pane/turn/cancel", "pane/turn/release", "pane/turn/cancel-children",
+  "pane/turn/cancel", "pane/turn/release", "pane/turn/cancel-children", "pane/model", "fap",
   "workspace/move", "workspace/directories", "workspace/pr/merge", "worktree/create", "worktree/open",
   "worktree/remove", "tab/create", "tab/rename", "tab/close", "tab/move", "tab/move-to-workspace",
   "agent/rename", "sessions/resume", "plugin/action", "seen", "connection-diagnostics",
@@ -36,8 +36,7 @@ export const DISPATCH_MUTATIONS = {
     "/api/devices/pair", "/api/devices/pair/start", "/api/devices/pair/cancel", "/api/devices/revoke-all", "/api/devices/joins/seen",
     "/api/devices/tailnet-nodes/block", "/api/devices/tailnet-nodes/answer",
     "/api/account/link", "/api/account/enroll", "/api/account/introduce", "/api/account/records",
-    "/api/account/list/head", "/api/account/list/page", "/api/account/list/name", "/api/account/list/card",
-    "/api/account/relay-account", "/api/account/one-press", "/api/account/pc-proof", "/api/account/ssh-add", "/api/alerts/webhook", "/api/alerts/webhook/test",
+    "/api/account/relay-account", "/api/account/one-press", "/api/account/approval", "/api/account/move", "/api/account/pc-proof", "/api/account/ssh-add", "/api/alerts/webhook", "/api/alerts/webhook/test",
     "/api/push/subscribe", "/api/push/status", "/api/push/test", "/api/runtime",
     "/api/runtime/move", "/api/runtime/move/install", "/api/runtime/move/stop", "/api/runtime/move/stop-all",
     "/api/updates/install", "/api/updates/check", "/api/updates/cancel", "/api/herdr/update",
@@ -48,23 +47,33 @@ export const DISPATCH_MUTATIONS = {
   ],
   PUT: ["/api/alerts/webhook", "/api/fs/text", "/api/preferences", "/api/cliproxy", "/api/voice/config"],
   PATCH: ["/api/devices/:id"],
-  DELETE: ["/api/devices/:id", "/api/alerts/webhook", "/api/push/subscribe", "/api/runtime/move",
+  DELETE: ["/api/devices/:id", "/api/alerts/webhook", "/api/agent-tools/always", "/api/push/subscribe", "/api/runtime/move",
     "/api/auth", "/api/usage/accounts", "/api/cliproxy", "/api/cliproxy/login"],
 } as const;
 
+/**
+ * The browser this PC runs for its agents (server/browser-host/routes.ts, live.ts), whose paths carry a tab's or a
+ * download's id: its tabs, their pictures and live view, and what they downloaded are read as a pane's screen is (the
+ * desktop window's tree and an account's phone show them beside that PC's panes), and the files a person holding a tab
+ * gives its file chooser drive it. What the agents did in a browser (`steps`) is read as their tabs are.
+ */
+export const SERVER_BROWSER_READS = /^\/api\/browser\/(?:tabs(?:\/[A-Za-z0-9_-]{1,64}\/picture)?|results(?:\/[A-Za-z0-9_-]{1,64})?|live|steps|own)$/;
+export const SERVER_BROWSER_DRIVES = /^\/api\/browser\/tabs\/[A-Za-z0-9_-]{1,64}\/(?:files(?:\/\d{1,2})?|front)$/;
+
 export function dispatchMutationRegistered(method: string, pathname: string): boolean {
+  if ((method === "PUT" || method === "POST") && SERVER_BROWSER_DRIVES.test(pathname)) return true;
   const row = pathname.replace(/^\/api\/devices\/[0-9a-f]{16}$/, "/api/devices/:id");
   return Object.entries(DISPATCH_MUTATIONS).some(([verb, paths]) => verb === method && paths.some(path => path === row));
 }
 
 export const DISPATCH_READS: ReadonlySet<string> = new Set([
-  "machines", "preferences", "seen", "session", "sessions/history", "health", "system", "herdr-ui", "devices", "access",
-  "account/introduction", "account/status", "account/list/witness", "push", "relay", "updates", "updates/notes", "updates/installed", "runtime/move",
+  "machines", "preferences", "seen", "session", "sessions/history", "health", "agent-tools/always", "system", "herdr-ui", "devices", "access",
+  "account/introduction", "account/status", "push", "relay", "updates", "updates/notes", "updates/installed", "runtime/move",
   "usage", "usage/statusline", "usage/login", "usage/login/prompt", "voice", "fonts", "cliproxy", "cliproxy/login", "telemetry",
-  "agents", "agent-catalog", "integrations", "memory", "plugins/actions", "plugin/action", "agent/commands",
+  "agents", "agents/models", "agent-catalog", "integrations", "memory", "plugins/actions", "plugin/action", "agent/commands",
   "pane/read", "pane/scroll", "pane/selection", "pane/commands", "pane/files", "pane/docs",
   "pane/conversation", "pane/conversation/search", "pane/conversation/image", "pane/conversation/tool-output",
-  "pane/summary", "pane/omo-tasks", "pane/background-agent", "pane/plan", "pane/artifacts", "pane/btw", "pane/prompt",
+  "pane/summary", "pane/omo-tasks", "pane/background-agent", "pane/plan", "pane/artifacts", "pane/btw", "pane/prompt", "pane/model",
   "workspace/directories", "workspace/diff/files", "workspace/diff/file", "workspace/diff/refs",
   "workspace/git/log", "workspace/git/branches", "workspace/git/show", "workspace/pr", "workspace/pr/log",
   "worktree/list", "worktree/inventory", "fs/stat", "fs/file", "fs/favicon", "fs/text",

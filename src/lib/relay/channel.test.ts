@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, expect, it, jest } from "bun:test";
 import { PENDING_MS } from "../../../server/account/pending.ts";
-import { LIST_ALLOW_MS } from "../../../server/account/list-follow.ts";
-import { PAIR_APPROVAL_MS } from "../../../shared/relay-pair-sas.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -13,18 +11,16 @@ import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import { exportPublicKey, generateKeyPair, openDaemonSecureChannel } from "../../../shared/relay-e2ee.ts";
 import type { SecureChannel, Transport } from "../../../shared/relay-e2ee.ts";
 import { decodeFrame, encodeFrame, FrameType, LIMITS_V1, MuxProtocolError } from "../../../shared/relay-mux.ts";
-import { IDLE_MS, KEEPALIVE_PING, KEEPALIVE_PONG } from "../../../relay/core.ts";
+import { KEEPALIVE_PING, KEEPALIVE_PONG } from "../../../relay/core.ts";
 import type { MuxFrame } from "../../../shared/relay-mux.ts";
 import { MuxEngine } from "../../../shared/relay-mux-engine.ts";
 import type { RelayChannelOptions } from "../../../shared/relay-channel.ts";
 import { withAccountDevice } from "../account/accountDevice.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
-import { ACCOUNT_LIST_ALLOW, ACCOUNT_LIST_FEATURE, ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
+import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
 import { pairFingerprint, verifyPairProof } from "../../../shared/pair-fingerprint.ts";
 import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
-import { AccountListUnsupportedError, ListMismatchError, probePc } from "../../../shared/relay-channel.ts";
-import { deviceCard, deviceListKeys } from "../account/listKeys.ts";
-import { memoryAccountStore } from "../account/store.ts";
+import { probePc } from "../../../shared/relay-channel.ts";
 import { isFatalRelayError } from "./transport.ts";
 import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED } from "../../../shared/relay-pass.ts";
 import type { RelaySocket } from "./channel.ts";
@@ -32,6 +28,7 @@ import { failureOf, pairsAgainWithoutKey } from "./shellState.ts";
 import { base64url, getDevice } from "./device.ts";
 import { MemoryDeviceStore } from "./device.test.ts";
 import { GLOBAL_RELAY } from "../../../shared/relay-regions.ts";
+import { PING, relayStubs } from "./relayRace.fixture.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); jest.useRealTimers(); });
@@ -72,7 +69,9 @@ class FakeSocket implements RelaySocket {
 }
 
 async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" | "auth-ok" | "features" | "assigned" | "receipt" | "silence" | "protocol" | "early-welcome" | "account" | "key-proof" | "key-proof-twice", onClose?: (error: Error) => void,
-  pc: { relay?: string; hints?: readonly string[]; features?: readonly string[]; provisional?: boolean; omitKeyPending?: boolean; wrap?: (store: MemoryDeviceStore, device: RelayDevice) => RelayDeviceStore } = {}, channel: Partial<RelayChannelOptions> = {}) {
+  pc: { relay?: string; hints?: readonly string[]; features?: readonly string[]; provisional?: boolean; omitKeyPending?: boolean; wrap?: (store: MemoryDeviceStore, device: RelayDevice) => RelayDeviceStore;
+    /** the relays this device saved the PC with; `others`: a socket to a relay other than the offer's, which no PC is behind; `log`: each frame the PC's relay is sent */
+    named?: readonly string[]; others?: (url: string) => RelaySocket; log?: string[] } = {}, channel: Partial<RelayChannelOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-channel-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const registry = new DeviceStore(dir);
@@ -84,7 +83,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     const device = await getDevice(offer, store);
     const paired = registry.pairRelay(registry.startPairing().code, device.label, device.public_spki);
     if (!paired) throw new Error("Fixture pairing failed");
-    await store.update(offer.server_id, (current) => ({ ...(current ?? device), device_id: paired.device.id }));
+    await store.update(offer.server_id, (current) => ({ ...(current ?? device), device_id: paired.device.id, ...(pc.named ? { relays: pc.named } : {}) }));
   }
   const nonce = new Uint8Array(32).fill(9);
   const trace: string[] = [];
@@ -103,6 +102,8 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     close: (code, reason) => socket.close(code, reason),
   };
   socket = new FakeSocket(daemon);
+  const log = pc.log;
+  if (log) socket.clock = () => { log.push(`${offer.relay} sent`); return 0; };
   cleanups.push(() => { server?.carrierLost(); socket.close(); });
   const fail = (error: unknown): void => {
     authSeen.reject(error);
@@ -217,6 +218,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   };
   const signingIn = !pairing && pc.wrap ? (await store.get(offer.server_id))! : undefined;
   const opening = openRelayChannel(offer, { ...channel, store: signingIn ? pc.wrap!(store, signingIn) : store, ...(onClose ? { onClose } : {}), socket: (url) => {
+    if (pc.others && !url.startsWith(`${offer.relay}/`)) return pc.others(url);
     expect(url).toBe(`${offer.relay}/v1/ws?server_id=${offer.server_id}&role=client&v=1`);
     queueMicrotask(() => socket.deliver(JSON.stringify(attack === "assigned" ? { type: "wrong" } : { type: "assigned", connection_id: "ef".repeat(16) })));
     return socket;
@@ -512,31 +514,16 @@ it("T34, G5: offers the account-opens-all mux feature in HELLO only when asked, 
   await asking.opening;
 });
 
-it("offers the account-list feature on every sign-in that is no pairing, so a pinned PC can say which key it wants", async () => {
+it("offers none of the signed list's features an Ovis from 0.5.10 to 0.5.13 offered, signing in or pairing", async () => {
   const plain = await fixture(false);
   await plain.authSeen.promise;
-  expect(plain.offered).toContain(ACCOUNT_LIST_FEATURE);
-  expect(plain.offered).not.toContain(ACCOUNT_OPENS_ALL_FEATURE);
+  expect(plain.offered.filter((feature) => feature.startsWith("account-list-"))).toEqual([]);
   plain.allowAuth.resolve();
   await plain.opening;
-  // a pairing by code offers none of it: no device is named yet
   const pairing = await fixture(true);
   pairing.allowAuth.resolve();
   await pairing.opening;
-  expect(pairing.offered).not.toContain(ACCOUNT_LIST_FEATURE);
-});
-
-it("signs in with the list key only to a PC whose final WELCOME says that it follows a list, and offers the account open beside it", async () => {
-  const pinned = await fixture(false, undefined, undefined, { provisional: true, features: [ACCOUNT_LIST_FEATURE] }, { accountListKey: true });
-  await pinned.authSeen.promise;
-  expect(pinned.offered).toEqual(expect.arrayContaining([ACCOUNT_LIST_FEATURE, ACCOUNT_OPENS_ALL_FEATURE]));
-  pinned.allowAuth.resolve();
-  await pinned.opening;
-  // a PC that follows no list selects nothing: no AUTH goes out, and the caller is told which it was
-  const plain = await fixture(false, undefined, undefined, {}, { accountListKey: true });
-  plain.allowAuth.resolve();
-  await expect(plain.opening).rejects.toBeInstanceOf(AccountListUnsupportedError);
-  expect(plain.trace).toEqual(["client:HELLO", "server:WELCOME"]);
+  expect(pairing.offered.filter((feature) => feature.startsWith("account-list-"))).toEqual([]);
 });
 
 it("T34: an account open after a provisional WELCOME acknowledges every PC setup frame", async () => {
@@ -595,6 +582,62 @@ it("keeps Ovis's relay when the PC names one that is not Ovis's", async () => {
   const channel = await f.opening;
   expect((await f.store.get(f.offer.server_id))?.relay).toBe(GLOBAL_RELAY);
   channel.close();
+});
+
+it("races the PC's relays and signs in through the first one's pong, the other closed with nothing but a ping before any Noise", async () => {
+  const log: string[] = [];
+  const others = relayStubs(log);
+  const told: [string | null, readonly string[]][] = [];
+  const f = await fixture(false, undefined, undefined, { relay: REGIONAL, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket, log },
+    { race: true, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(told).toEqual([[REGIONAL, [REGIONAL, GLOBAL_RELAY]]]);
+  const global = others.at(GLOBAL_RELAY);
+  expect([global.sent, global.closed]).toEqual([[PING], 4000]);
+  // the PC's relay was sent its ping, then Noise only once the other socket was closed
+  expect(log.filter((entry) => entry.startsWith(REGIONAL)).slice(0, 2)).toEqual([`${REGIONAL} sent`, `${REGIONAL} sent`]);
+  expect(log.indexOf(`${GLOBAL_RELAY} closed`)).toBeLessThan(log.lastIndexOf(`${REGIONAL} sent`));
+  expect(log.indexOf(`${GLOBAL_RELAY} closed`)).toBeGreaterThan(log.indexOf(`${REGIONAL} sent`));
+  expect(f.socket.pings).toBe(1);
+  expect(f.trace.slice(0, 4)).toEqual(["client:HELLO", "server:WELCOME", "client:AUTH", "server:AUTH_OK"]);
+  expect(await f.store.get(f.offer.server_id)).toMatchObject({ relay: REGIONAL, relays: [REGIONAL, GLOBAL_RELAY] });
+  channel.close();
+});
+
+it("keeps the relay that won where the PC names another first, so a device far from the regional relay stays on the global one", async () => {
+  const others = relayStubs();
+  const f = await fixture(false, undefined, undefined, { relay: GLOBAL_RELAY, named: [REGIONAL, GLOBAL_RELAY], hints: [REGIONAL, GLOBAL_RELAY], others: others.socket },
+    { race: true });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(others.at(REGIONAL).sent).toEqual([PING]);
+  expect(await f.store.get(f.offer.server_id)).toMatchObject({ relay: GLOBAL_RELAY, relays: [REGIONAL, GLOBAL_RELAY] });
+  channel.close();
+});
+
+it("goes to the one relay the PC still names, not to the one asked for first that it no longer names", async () => {
+  const others = relayStubs();
+  const told: [string | null, readonly string[]][] = [];
+  const f = await fixture(false, undefined, undefined, { relay: GLOBAL_RELAY, named: [GLOBAL_RELAY], hints: [GLOBAL_RELAY], others: others.socket },
+    { race: true, carrier: REGIONAL, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect([told, others.made.size, f.socket.pings]).toEqual([[[GLOBAL_RELAY, [GLOBAL_RELAY]]], 0, 0]);
+  channel.close();
+});
+
+it("races nothing, and sends no ping, with one relay to go to: the global one alone, or a relay of its own", async () => {
+  for (const pc of [{ relay: GLOBAL_RELAY }, { relay: "wss://relay.example", named: [REGIONAL, GLOBAL_RELAY] }]) {
+    const others = relayStubs();
+    const told: [string | null, readonly string[]][] = [];
+    const f = await fixture(false, undefined, undefined, { ...pc, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket },
+      { race: true, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+    f.allowAuth.resolve();
+    const channel = await f.opening;
+    expect([told, others.made.size, f.socket.pings]).toEqual([[[pc.relay, [pc.relay]]], 0, 0]);
+    channel.close();
+  }
 });
 
 function connectReal(f: ReturnType<typeof relayFixture>, keys: ReturnType<typeof generateKeyPair>, offer: RelayOffer, store: MemoryDeviceStore,
@@ -722,188 +765,6 @@ it("tells the comparison which PC approves it on its own screen, any PC it canno
     expect(await bounded(shown.promise)).toBe(told);
     socket.close();
   }
-});
-
-/**
- * A PC endpoint scripted for a join by digits: it selects `features`, answers the request with a challenge (with
- * `list` where it names the list it follows), and lets the device in once it confirmed, naming `place` in AUTH_OK.
- * `answers: false`: it never answers the confirmation, as a PC that waits for an entry of the list.
- */
-function scriptedJoin(pc: { features: readonly string[]; list?: string; place?: { id: string; seq: number; hash: string }; answers?: false }) {
-  const keys = generateKeyPair();
-  let socket: FakeSocket;
-  const daemon: Transport = {
-    onmessage: null, onclose: null, onerror: null,
-    send: (data) => socket.deliver(data),
-    close: (code, reason) => { setImmediate(() => socket.close(code, reason)); },
-  };
-  socket = new FakeSocket(daemon);
-  const ready = Promise.withResolvers<SecureChannel>();
-  const send = (frame: MuxFrame) => ready.promise.then((channel) => channel.send(encodeFrame(frame).slice().buffer));
-  const hello = Promise.withResolvers<readonly string[]>();
-  const request = Promise.withResolvers<Record<string, unknown>>();
-  const confirmed = Promise.withResolvers<void>();
-  void openDaemonSecureChannel(daemon, { daemonKeyPair: keys, events: { onmessage: (data) => {
-    const frame = decodeFrame(new Uint8Array(data as ArrayBuffer));
-    if (frame.type === FrameType.HELLO) {
-      hello.resolve(frame.payload.features);
-      void send({ type: FrameType.WELCOME, flags: 0, stream_id: 0, payload: { protocol: "ovis-mux", version: 1,
-        features: pc.features.filter((feature) => frame.payload.features.includes(feature)), limits: LIMITS_V1, nonce: base64url(new Uint8Array(32)), server_version: "0.4.21", relay_protocol: 1, min_supported_client: "0.4.20" } });
-    }
-    if (frame.type === FrameType.PAIR_REQUEST) {
-      request.resolve(frame.payload as unknown as Record<string, unknown>);
-      void send({ type: FrameType.PAIR_CHALLENGE, flags: 0, stream_id: 0, payload: { nonce: base64url(new Uint8Array(32).fill(7)), ...(pc.list === undefined ? {} : { list: pc.list }) } });
-    }
-    if (frame.type === FrameType.PAIR_CONFIRM) {
-      confirmed.resolve();
-      if (pc.answers !== false) void send({ type: FrameType.AUTH_OK, flags: 0, stream_id: 0, payload: { session_id: "ab".repeat(16), device_id: "cd".repeat(8), role: "drive", ...(pc.place === undefined ? {} : { list: pc.place }) } });
-    }
-  } } }).then((channel) => ready.resolve(channel), () => {});
-  const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.example" };
-  const store = new MemoryDeviceStore();
-  cleanups.push(() => socket.close());
-  const open = (options: Partial<Parameters<typeof openRelayChannel>[1]>) => {
-    const opening = openRelayChannel(offer, { store, intent: "account", compare: async () => {}, ...options,
-      socket: () => { queueMicrotask(() => socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) }))); return socket; } });
-    void opening.catch(() => {});
-    return opening;
-  };
-  return { offer, store, open, socket, hello: bounded(hello.promise), request: bounded(request.promise), confirmed: confirmed.promise };
-}
-
-describe("a new device that joins through a PC pinned to its account's list", () => {
-  const LIST = "5c".repeat(32);
-  const OTHER = "6d".repeat(32);
-  const card = async () => {
-    const store = memoryAccountStore();
-    const keys = await deviceListKeys(store);
-    return { key: await store.key(), listCard: { list: LIST, enc: keys.enc.key, card: (await deviceCard(keys, LIST)).card } };
-  };
-
-  it("offers to bring its card only when it holds one, sends it only to a PC that took the offer, and is handed its place with no pairing saved", async () => {
-    const { key, listCard } = await card();
-    const place = { id: LIST, seq: 4, hash: "ab".repeat(32) };
-    const pinned = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST, place });
-    const channel = await bounded(pinned.open({ accountKey: key, listCard }));
-    cleanups.push(() => channel.close());
-    expect(await pinned.hello).toContain(ACCOUNT_LIST_ALLOW);
-    expect(await pinned.request).toMatchObject({ public_key: key.public_spki, list_enc: listCard.enc, list_card: listCard.card });
-    expect(channel.listPlace).toEqual(place);
-    // the key was let in by an entry of the list: no pairing of this device's own with the PC is kept
-    expect(await pinned.store.get(pinned.offer.server_id)).toBeUndefined();
-  });
-
-  it("sends no card to a PC that did not take the offer, and pairs there as before", async () => {
-    const { key, listCard } = await card();
-    const plain = scriptedJoin({ features: ["pair-sas"] });
-    const channel = await bounded(plain.open({ accountKey: key, listCard }));
-    cleanups.push(() => channel.close());
-    const request = await plain.request;
-    expect(["list_enc" in request, "list_card" in request, channel.listPlace]).toEqual([false, false, undefined]);
-    expect((await plain.store.get(plain.offer.server_id))?.device_id).toBe("cd".repeat(8));
-  });
-
-  it("offers nothing of a list where it holds no card, or asks for that PC only", async () => {
-    const { key, listCard } = await card();
-    const none = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST });
-    void none.open({ accountKey: key });
-    expect(await none.hello).not.toContain(ACCOUNT_LIST_ALLOW);
-    const pcOnly = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST });
-    void pcOnly.open({ accountKey: key, listCard, intent: "pc" });
-    expect(await pcOnly.hello).not.toContain(ACCOUNT_LIST_ALLOW);
-  });
-
-  it("stops before it shows any digits where the PC follows another list than the one its card names", async () => {
-    const { key, listCard } = await card();
-    const other = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: OTHER });
-    let shown = false;
-    const error = await bounded(other.open({ accountKey: key, listCard, compare: async () => { shown = true; } }).then(() => null, (reason: unknown) => reason));
-    expect(error).toBeInstanceOf(ListMismatchError);
-    expect(shown).toBe(false);
-    expect(await other.store.get(other.offer.server_id)).toBeUndefined();
-  });
-
-  it("takes no place from a PC that did not take the offer, and none that names another list than its card's", async () => {
-    const { key, listCard } = await card();
-    const unasked = scriptedJoin({ features: ["pair-sas"], place: { id: LIST, seq: 4, hash: "ab".repeat(32) } });
-    const paired = await bounded(unasked.open({ accountKey: key, listCard }));
-    cleanups.push(() => paired.close());
-    expect(paired.listPlace).toBeUndefined();
-    const lying = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST, place: { id: OTHER, seq: 4, hash: "ab".repeat(32) } });
-    const error = await bounded(lying.open({ accountKey: key, listCard }).then(() => null, (reason: unknown) => reason));
-    expect(error).toBeInstanceOf(ListMismatchError);
-    expect(await lying.store.get(lying.offer.server_id)).toBeUndefined();
-  });
-
-  it("tells the comparison that a join the PC took the card for is one into the list, which only the person's own press confirms; any other join is told nothing new", async () => {
-    const { key, listCard } = await card();
-    const told: unknown[][] = [];
-    const pinned = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST, place: { id: LIST, seq: 4, hash: "ab".repeat(32) } });
-    const joined = await bounded(pinned.open({ accountKey: key, listCard, compare: async (...args) => { told.push(args); } }));
-    cleanups.push(() => joined.close());
-    const plain = scriptedJoin({ features: ["pair-sas"] });
-    const paired = await bounded(plain.open({ accountKey: key, listCard, compare: async (...args) => { told.push(args); } }));
-    cleanups.push(() => paired.close());
-    expect(told).toEqual([[expect.any(String), undefined, true], [expect.any(String), undefined, undefined]]);
-  });
-
-  it("is refused, with nothing saved, by a PC that took its card and lets it in naming no place in the list", async () => {
-    const { key, listCard } = await card();
-    const placeless = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST });
-    const error = await bounded(placeless.open({ accountKey: key, listCard }).then(() => null, (reason: unknown) => reason));
-    expect(error instanceof MuxProtocolError && [error.code, error.message]).toEqual(["auth_failed", "list_refused"]);
-    expect(failureOf(error, { code: false, paired: false, codeless: true, compared: true })).toBe("list-refused");
-    expect(await placeless.store.get(placeless.offer.server_id)).toBeUndefined();
-  });
-
-  it("waits for the PC's entry as long as the PC may take for it after the comparison, where a join without a card ends at the comparison's own time", async () => {
-    jest.useFakeTimers();
-    const { key, listCard } = await card();
-    const outcomes: { carded: boolean; error: unknown }[] = [];
-    const waits = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST, answers: false });
-    void waits.open({ accountKey: key, listCard }).then(() => null, (error: unknown) => { outcomes.push({ carded: true, error }); });
-    const plain = scriptedJoin({ features: ["pair-sas"], answers: false });
-    void plain.open({ accountKey: key, listCard }).then(() => null, (error: unknown) => { outcomes.push({ carded: false, error }); });
-    await Promise.all([waits.confirmed, plain.confirmed]);
-    const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
-    jest.advanceTimersByTime(PAIR_APPROVAL_MS + 5_000);
-    await settle();
-    expect(outcomes.map((each) => [each.carded, each.error instanceof RelayAdmissionTimeoutError])).toEqual([[false, true]]);
-    // the comparison's time, and the PC's own wait for the entry after both said yes
-    jest.advanceTimersByTime(LIST_ALLOW_MS - 1);
-    await settle();
-    expect(outcomes).toHaveLength(1);
-    jest.advanceTimersByTime(1);
-    await settle();
-    expect(outcomes.map((each) => [each.carded, each.error instanceof RelayAdmissionTimeoutError])).toEqual([[false, true], [true, true]]);
-  });
-
-  it("keeps its relay socket from going idle for the whole wait with the relay's own keepalive, which no PC sees; a join without a card sends none", async () => {
-    jest.useFakeTimers();
-    let elapsed = 0;
-    const { key, listCard } = await card();
-    const outcomes: boolean[] = [];
-    const waits = scriptedJoin({ features: ["pair-sas", ACCOUNT_LIST_ALLOW], list: LIST, answers: false });
-    const plain = scriptedJoin({ features: ["pair-sas"], answers: false });
-    for (const each of [waits, plain]) each.socket.clock = () => elapsed;
-    void waits.open({ accountKey: key, listCard }).then(() => null, () => { outcomes.push(true); });
-    void plain.open({ accountKey: key, listCard }).then(() => null, () => { outcomes.push(false); });
-    await Promise.all([waits.confirmed, plain.confirmed]);
-    const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
-    // the person pressed at once; the PC answers nothing until the join's own deadline
-    while (outcomes.length < 2) {
-      jest.advanceTimersByTime(5_000);
-      elapsed += 5_000;
-      await settle();
-    }
-    expect(outcomes).toEqual([false, true]);
-    expect(elapsed).toBeGreaterThan(IDLE_MS);
-    // never as long as the relay's idle limit without a frame, from the confirm to the end of the wait; and the PC was
-    // sent nothing it did not ask for
-    const gaps = [...waits.socket.sentAt, elapsed].map((at, index, all) => index === 0 ? 0 : at - all[index - 1]!);
-    expect(Math.max(...gaps)).toBeLessThan(IDLE_MS);
-    expect([waits.socket.pings > 0, plain.socket.pings]).toEqual([true, 0]);
-  });
 });
 
 it("does not take AUTH_OK from a PC before this phone said the digits match", async () => {

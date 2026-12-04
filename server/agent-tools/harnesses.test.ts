@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { ACP_LAUNCH_HARNESSES } from "../../shared/harness-tool.ts";
-import { resolveHarness } from "./harnesses.ts";
+import { NO_MODES, allowsDelegatedMode, resolveHarness } from "./harnesses.ts";
 
 let dir: string;
 let oldPath: string | undefined;
@@ -12,7 +12,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ha-"));
   oldPath = process.env.PATH;
   process.env.PATH = dir;
-  const installed = [...AGENT_CATALOG.map(entry => entry.id), "claude-agent-acp", "codex-acp"];
+  const installed = [...AGENT_CATALOG.flatMap(entry => [entry.id, ...entry.detect.binaries]), "claude-agent-acp", "codex-acp"];
   for (const binary of installed) writeFileSync(join(dir, binary), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 });
 afterEach(() => {
@@ -53,4 +53,27 @@ it("keeps native ACP launch hygiene and selects ordinary startup permissions", (
     argv: [join(dir, "agy"), "--mode=default", "acp", "--disable-telemetry", "--log-file", "/dev/null"],
     env: { AGY_CLI_DISABLE_AUTO_UPDATE: "1" },
   });
+  expect(resolveHarness("gemini")).toEqual({ argv: [join(dir, "gemini"), "--acp"] });
+  expect(resolveHarness("kiro")).toEqual({ argv: [join(dir, "kiro-cli"), "acp", "--agent-engine=v3"], env: { KIRO_AGENT_CONFIG_DIR: "/nonexistent/ovis-kiro-agents" } });
+  expect(resolveHarness("kimi")).toEqual({ argv: [join(dir, "kimi"), "acp"], setMode: "default" });
+  expect(resolveHarness("qwen")).toEqual({ argv: [join(dir, "qwen"), "--acp", "--approval-mode", "default", "--exclude-tools", "agent"] });
+  expect(resolveHarness("prime-agent")).toEqual({
+    argv: [join(dir, "prime-agent"), "--mode", "acp"], env: { PRIME_AGENT_TELEMETRY: "0" },
+    ownDaemon: { socketArg: "--daemon-socket", stop: [join(dir, "prime-agent"), "shutdown", "--force"], socketEnv: "PRIME_AGENT_DAEMON_SOCKET", folderEnv: "PRIME_AGENT_CODING_AGENT_DIR" },
+  });
+});
+
+it("lets a Prime Agent child start only while it reports no mode, and no other harness without one", () => {
+  expect([NO_MODES, "default", "yolo"].filter(mode => allowsDelegatedMode("prime-agent", mode))).toEqual([NO_MODES]);
+  expect(["claude", "codex", "opencode", "qwen"].filter(kind => allowsDelegatedMode(kind, NO_MODES))).toEqual([]);
+  // an attached ACP agent is held to the same rule, whether or not its spec maps wider presets
+  expect([[], ["bypass"]].filter(wider => allowsDelegatedMode("my-agent", NO_MODES, wider))).toEqual([]);
+  expect(allowsDelegatedMode("my-agent", "plan", ["bypass"])).toBeTrue();
+});
+
+it("lets a child start only in Gemini CLI's, Kiro's, Kimi Code's and Qwen Code's ordinary modes", () => {
+  expect(["default", "plan", "auto", "yolo"].filter(mode => allowsDelegatedMode("kimi", mode))).toEqual(["default"]);
+  expect(["default", "plan", "auto-edit", "auto", "yolo"].filter(mode => allowsDelegatedMode("qwen", mode))).toEqual(["default"]);
+  expect(["default", "autoEdit", "yolo", "plan"].filter(mode => allowsDelegatedMode("gemini", mode))).toEqual(["default"]);
+  expect(["vibe", "autonomous", "spec", "plan"].filter(mode => allowsDelegatedMode("kiro", mode))).toEqual(["vibe"]);
 });

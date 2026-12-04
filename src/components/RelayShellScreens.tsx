@@ -10,6 +10,7 @@ import type { KeyMismatch } from "../lib/relay/shellState.ts";
 import { serverScopePath } from "../lib/shellMode.ts";
 import { describeUpdate } from "../lib/updateProgress.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
+import { followUnlessOffline } from "../lib/useOffline.ts";
 import { AccountSignIn, CheckPcsButton, PcStatusLine } from "./AccountPcs.tsx";
 import { JoinWait } from "./JoinWait.tsx";
 import { KeyId } from "./KeyId.tsx";
@@ -38,7 +39,7 @@ export function PcApprovalWait({ reason, name, digits = null, onQr, onCheck, onA
     switch (reason) {
       case "allow": return t("Press [Allow] on {name}", { name: name ?? t("this PC") });
       case "type": return t("Type this number on {name}", { name: name ?? t("this PC") });
-      case "off": return name === null ? t("Turn on Ovis on the PC") : t("{name} is off. Turn on Ovis on it.", { name });
+      case "off": return name === null ? t("Turn on Ovis on the PC") : t("{name} is not answering. Check that Ovis is running on it.", { name });
       case "declined": return t("Not allowed. Ask again, then press [Allow] on {name}.", { name: name ?? t("this PC") });
       // the PC turned the request down before anybody was asked (in no account yet, paused after too many tries): nobody declined it
       case "refused": return t("{name} cannot take this device yet", { name: name ?? t("this PC") });
@@ -133,7 +134,7 @@ export function KeyIds({ mismatch, named }: { readonly mismatch: KeyMismatch; re
         <dt>{received}</dt>
         <dd>{mismatch.received === null ? <span className="relay-shell-copy">{t("Not a valid key")}</span> : <KeyId id={mismatch.received} against={mismatch.expected} label={received} />}</dd>
       </dl>
-      <p className="relay-shell-detail">{t("Only the PC itself shows its ID, at the top of Settings → Devices and PCs. Marked groups differ.")}</p>
+      <p className="relay-shell-detail">{t("Only the PC itself shows its ID, at the top of Settings → PCs & devices. Marked groups differ.")}</p>
     </>
   );
 }
@@ -188,8 +189,8 @@ function PairConfirm({ state, pc, onPair }: { state: Extract<RelayShellProps["st
       <SheepMascot screen="header" size={56} badge />
       <h1 className="relay-shell-title">{said === "unlisted" ? t("Add {name} to your account?", { name: pc }) : t("Pair with {name}?", { name: pc })}</h1>
       {said === "unlisted" && <p className="relay-shell-copy">{t("Pairing adds this PC to your Ovis account, so every device of your account can open it. Pair only with a PC you are setting up yourself.")}</p>}
-      {said === "listed" && <p className="relay-shell-copy">{t("This device joins {name} with your account's key. The PC lists it under Settings → Devices and PCs, where it can be removed.", { name: pc })}</p>}
-      {said === "own" && <p className="relay-shell-copy">{t("This device gets a key of its own for {name}. The PC lists it under Settings → Devices and PCs, where it can be removed.", { name: pc })}</p>}
+      {said === "listed" && <p className="relay-shell-copy">{t("This device joins {name} with your account's key. The PC lists it under Settings → PCs & devices, where it can be removed.", { name: pc })}</p>}
+      {said === "own" && <p className="relay-shell-copy">{t("This device gets a key of its own for {name}. The PC lists it under Settings → PCs & devices, where it can be removed.", { name: pc })}</p>}
       <PcCard name={pc} detail={said === "unlisted" ? t("Your Ovis account") : null} />
       {/* the PC's ID is there for whoever wants to compare it, not in the way; the frame's Back says Not now */}
       {said === "unlisted" && (
@@ -250,7 +251,8 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
               const status = pcStatus?.get(device.server_id);
               return (
                 <li key={device.server_id}>
-                  <a className="relay-shell-pc" href={serverScopePath(device.server_id)}>
+                  {/* with no network the line above this list says so (useOffline) */}
+                  <a className="relay-shell-pc" href={serverScopePath(device.server_id)} onClick={followUnlessOffline(serverScopePath(device.server_id), () => {})}>
                     <span className="account-pc-text">
                       <span className="relay-shell-pc-name">{device.name ?? t("Unnamed PC")}</span>
                       {status && <PcStatusLine status={status} />}
@@ -261,7 +263,7 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
               );
             })}
           </ul>
-          <p className="relay-shell-copy">{t("To add another PC, open Settings → Devices and PCs → Add a connection → Ovis relay on it and scan the QR code.")}</p>
+          <p className="relay-shell-copy">{t("To add another PC, open Settings → PCs & devices on it and scan the QR code.")}</p>
           <div className="relay-shell-actions"><button type="button" className="btn" onClick={onCodeStart}>{t("Pair with a code")}</button></div>
         </>
       )}
@@ -271,7 +273,7 @@ export function RelayShellCardContent({ props, other = null }: RelayShellCardCon
       {state.kind === "code-compare" && (
         <>
           <h1 className="relay-shell-title">{t("Does {name}'s screen show this ID?", { name: pc })}</h1>
-          <p className="relay-shell-copy">{t("The PC shows its ID at the top of Settings → Devices and PCs. Pair only if every group matches.")}</p>
+          <p className="relay-shell-copy">{t("The PC shows its ID under the code. Pair only if every group matches. On older versions, check Settings → Devices and PCs → Connected to this PC, or go back and use a code from Settings → Agents → Setup guide → Other ways → Show a code to type.")}</p>
           <p className="relay-shell-code-id"><KeyId id={state.offer.server_id} label={t("ID of the PC this code found")} /></p>
           <div className="relay-shell-actions"><button type="button" className="btn btn-primary" onClick={onCodeMatch}>{t("It matches")}</button><button type="button" className="btn" onClick={onCancel}>{t("Cancel")}</button></div>
         </>

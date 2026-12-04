@@ -64,14 +64,6 @@ validation approach from
 The MIT license text below applies. Ovis uses independent server IDs,
 bounded private storage and absent-only response defaults.
 
-## orca accessibility snapshot
-
-`app/electron/src/browserAxTree.ts` adapts the accessibility-tree walk (its role sets and the
-outline it makes) from [stablyai/orca](https://github.com/stablyai/orca),
-`src/main/browser/cdp/snapshots/snapshot-ax-tree-walk.ts`, at revision
-`0854480f88dbc495dc7c2b95dc35844916e4b296`, under MIT, Copyright (c) 2026 Lovecast Inc. The MIT
-license text below applies.
-
 ## Agent of Empires IME rewrite sequences
 
 The dictation hypotheses and SwiftKey word-commit sequences in
@@ -97,7 +89,7 @@ The desktop app (`app/electron`) ships these programs unmodified, downloaded at 
 their official releases and checked against the SHA-256 pinned in `app/electron/scripts/runtimes.ts`.
 None of them is in this repository.
 
-- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.17 (`hc`), under Apache-2.0, from
+- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.23 (`hc`), under Apache-2.0, from
   `releases.herdr.dev`. Its `LICENSE` and `THIRD-PARTY-NOTICES` ship beside it, in the app's
   `resources/ovis/licenses/herdr-core/`.
 - [Bun](https://github.com/oven-sh/bun) 1.4.4, under MIT. Its `LICENSE.md` ships beside it, in
@@ -114,17 +106,6 @@ jsonfile, lazy-val, lodash.escaperegexp, lodash.isequal, ms, supports-color and 
 graceful-fs and semver (ISC), and sax (Blue Oak Model License 1.0.0). Their license texts, with
 their copyright notices, ship in the app as `out/THIRD_PARTY_LICENSES.txt`, which
 `app/electron/scripts/build.ts` writes from the packages the bundle took in.
-
-## hc-tui
-
-The terminal client (`crates/ovis-tui`) builds on [hc-tui](https://github.com/followcat/hc-tui) at
-revision `a37bddb98627c51838939c92e4a574fde8482974` (v0.1.6), under Apache-2.0, Copyright 2026
-followcat. Its sources are not in this repository: `crates/ovis-tui/prepare.sh` fetches that
-revision, and `crates/ovis-tui/patches/` holds our changes to it, which quote lines of its files.
-Its `NOTICE` names material it derives from herdr, herdr-app and herdr-core (Apache-2.0) and
-Ghostty's libghostty-vt (MIT, Mitchell Hashimoto and contributors), which it links. The Apache-2.0
-text below applies. A build of `ovis-tui` that is distributed ships hc-tui's `LICENSE` and
-`NOTICE` beside it, as `crates/ovis-tui/README.md` says.
 
 ## oh-my-pi figure tokens
 
@@ -262,7 +243,7 @@ Copyright (c) 2026 T3 Tools Inc.
 - `src/lib/changeTree.ts`, `src/components/RepoChanges.tsx` <-
   `apps/web/src/components/diffs/diffFileTree.logic.ts`,
   `apps/web/src/components/diffs/DiffFileTree.tsx`
-- `src/lib/installedFonts.ts`, `src/components/SettingsDialog.tsx` <-
+- `src/lib/installedFonts.ts`, `src/components/SettingsAppearancePage.tsx` <-
   `apps/web/src/components/settings/FontFamilyPicker.tsx`, `apps/web/src/appearanceFonts.ts`
 - `src/lib/idleLease.ts`, `src/components/DiffWorkerPool.tsx` <-
   `apps/web/src/components/DiffWorkerPoolProvider.tsx`
@@ -277,10 +258,10 @@ Copyright (c) 2026 T3 Tools Inc.
   `apps/web/src/components/media/MediaActions.tsx`
 - `src/lib/markdownClipboard.ts`, `src/components/ChatTimeline.tsx` <-
   `apps/web/src/markdown-clipboard.ts`, `apps/web/src/components/chat/MessagesTimeline.tsx`
-- `src/lib/typography.ts`, `src/lib/settings.ts`, `src/components/SettingsDialog.tsx` <-
+- `src/lib/typography.ts`, `src/lib/settings.ts`, `src/components/SettingsAppearancePage.tsx` <-
   `apps/web/src/appearanceFonts.ts`,
   `apps/web/src/components/settings/SettingsPanels.tsx`
-- `src/components/Composer.tsx`, `src/components/Composer.css`, `src/lib/composerStrip.ts` <-
+- `src/components/Composer.tsx`, `src/components/Composer.css` <-
   `apps/web/src/components/chat/ComposerSurface.tsx`,
   `apps/web/src/components/chat/ComposerControl.tsx`,
   `apps/web/src/components/chat/ChatComposer.tsx`
@@ -290,9 +271,18 @@ Copyright (c) 2026 T3 Tools Inc.
 - `src/lib/chatMinimap.ts`, `src/components/ChatMinimap.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/timelineMinimapItems.ts`
-- `src/lib/userMessageFold.ts`, `src/components/ChatView.tsx` <-
+- `src/lib/userMessageFold.ts`, `src/components/ChatTurn.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
+- `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css` <-
+  `apps/web/src/components/chat/ModelPickerContent.tsx`,
+  `apps/web/src/components/chat/ModelListRow.tsx`,
+  `apps/web/src/components/chat/ComposerModelEffort.tsx`,
+  `apps/web/src/components/chat/ProviderModelPicker.tsx`,
+  `apps/web/src/components/ui/combobox.tsx`, at revision
+  `571c999606c5aee8f8041f1995a8fbad701832d6`: the model picker's parts and their measures (the
+  search row, a model's row, the reasoning column and its head, the two widths), drawn in this
+  app's own components and tokens
 
 ## TanStack Highlight
 
@@ -1574,8 +1564,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 `shared/ghostty/ghostty-vt.wasm` is libghostty-vt from [Ghostty](https://github.com/ghostty-org/ghostty) at
 commit e95bed6, built for wasm32 by `scripts/ghostty-vt/build.sh` with `kitty-on-wasm.patch`
 (Kitty graphics on, file media off), `screen-generation.patch` (a read-only screen generation
-for TUI selections) and `erase-ends-wrap.patch` (an erase from a row's first column or a line feed onto it ends
-the soft wrap into it, as in xterm), all beside the build script. It draws every terminal, under the
+for TUI selections) and `erase-ends-wrap.patch` (ends soft wraps on erases and line feeds as in xterm),
+all beside the build script. It draws every terminal, under the
 MIT License below. The module links two
 packages Ghostty's build brings in: [Wuffs](https://github.com/google/wuffs) 0.4.0-alpha.10, which decodes
 Kitty PNG pictures, under the MIT License (it is offered under MIT or Apache-2.0), and
@@ -1884,7 +1874,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## xterm.js
 
-The browser terminal includes xterm.js 6.0.0 with a local composition-ordering and reset patch.
+The browser terminal uses libghostty and includes code adapted from xterm.js, not the xterm.js package.
 
 `src/lib/terminalInput` adapts the browser input code from xterm.js 6.0.0, including Ovis's
 local keyboard, mouse, and composition patches. The MIT license below applies to that port.
@@ -1896,6 +1886,8 @@ https://github.com/xtermjs/xterm.js/pull/6090.
 selection, from `SelectionService` and `Buffer`) to read libghostty's rows.
 `src/lib/terminalSelection/` adapts xterm.js 6.0.0's `SelectionService`, `SelectionModel`,
 mouse coordinates, `Linkifier` and `LinkProviderService` for Ovis under the same MIT license.
+`src/lib/terminalSelection/webLinks.ts` adapts the Web Links addon 0.12.0.
+`src/components/PaneTerminal.css` adapts the input helper, composition and cursor styles from xterm.js.
 
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
 Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)

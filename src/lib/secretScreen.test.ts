@@ -1,29 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { Terminal } from "@xterm/xterm";
-import { GhosttyVt } from "./ghostty/vt.ts";
-import { ghosttyRows } from "./ghostty/screenRows.ts";
+import { testTerminal, type TestTerminal } from "./ghostty/testTerminal.test-support.ts";
+import { FrameGate } from "./inputRow.ts";
 import { createSecretScreen } from "./secretScreen.ts";
-import { holdScreenRows } from "./terminalScreen.ts";
-import { matchHerdrWidths } from "./terminalWidths.ts";
 
-const parse = (term: Terminal, data: string): Promise<void> => new Promise((resolve) => term.write(data, resolve));
-
-/**
- * Each case is read off xterm's screen and off libghostty's: the same stream must get the same answer from both.
- * libghostty takes each byte before xterm parses it and answers the screen's rows, as ghostty/overlay.ts has it.
- */
-async function held(term: Terminal, engine: "xterm" | "libghostty"): Promise<Terminal> {
-  if (engine === "xterm") return term;
-  const vt = await GhosttyVt.create(term.cols, term.rows);
-  vt.setScrollback(term.options.scrollback ?? 0);
-  const write = term.write.bind(term), resize = term.resize.bind(term), reset = term.reset.bind(term), dispose = term.dispose.bind(term);
-  term.write = ((data: string | Uint8Array, callback?: () => void) => { vt.write(data); write(data, callback); }) as Terminal["write"];
-  term.resize = (cols, rows) => { resize(cols, rows); vt.resize(cols, rows, 8, 16); };
-  term.reset = () => { vt.reset(); reset(); };
-  term.dispose = () => { holdScreenRows(term, null); vt.dispose(); dispose(); };
-  holdScreenRows(term, () => ghosttyRows(vt));
-  return term;
-}
+const parse = (term: TestTerminal, data: string): Promise<void> => new Promise((resolve) => term.write(data, resolve));
 
 /** What herdr's attach sends before its first screen: the alternate screen, where a resize joins no rows, and no wrap. */
 const SETUP = "\x1b[?1049h\x1b[?7l";
@@ -37,17 +17,28 @@ const frame = (cols: number, rows: string[], [row, column]: [number, number]): s
 
 const GIT = "Password for 'https://alice@github.com':";
 
-describe.each(["xterm", "libghostty"] as const)("read off %s's screen", (engine) => {
-  const terminal = async (cols: number, rows = 10, scrollback = 0): Promise<Terminal> => {
-    const term = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
-    matchHerdrWidths(term);
-    return await held(term, engine);
-  };
-  const attached = async (cols: number, rows = 10): Promise<Terminal> => {
+describe("read off libghostty's screen", () => {
+  const terminal = (cols: number, rows = 10, scrollback = 0) => testTerminal({ cols, rows, scrollback });
+  const attached = async (cols: number, rows = 10): Promise<TestTerminal> => {
     const term = await terminal(cols, rows);
     await parse(term, SETUP);
     return term;
   };
+
+  test("sudo's pwfeedback stars after the prompt leave it asking, so the keys typed stay secret", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => true);
+    const SUDO = "[sudo] password for alice:";
+    try {
+      await parse(term, frame(80, ["$ sudo true", `${SUDO} `, ""], [1, 27]));
+      expect(screen.read("a")).toBe(SUDO);
+      await parse(term, frame(80, ["$ sudo true", `${SUDO} ***`, ""], [1, 30]));
+      expect(screen.read("a")).toBe(SUDO);
+      // control: once answered the cursor leaves the line, and the starred prompt asks no more
+      await parse(term, frame(80, ["$ sudo true", `${SUDO} ***`, ""], [2, 0]));
+      expect(screen.read("a")).toBeNull();
+    } finally { term.dispose(); }
+  });
 
   test("a prompt asks while the cursor is on its line, and is answered once the cursor has left it", async () => {
     const term = await attached(80);
@@ -63,6 +54,136 @@ describe.each(["xterm", "libghostty"] as const)("read off %s's screen", (engine)
       await parse(term, frame(80, ["a", "b", "c", "d", "e", "f", "g", "h", "$ git push", `${GIT} `], [9, 41]));
       expect(screen.read("a")).toBe(GIT);
       await parse(term, frame(80, ["b", "c", "d", "e", "f", "g", "h", "$ git push", `${GIT} `, ""], [9, 0]));
+      expect(screen.read("a")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("an unsettled redraw can reveal a prompt but cannot dismiss it", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => true);
+    try {
+      await parse(term, frame(80, [GIT], [0, GIT.length]));
+      expect(screen.read("a", false)).toBe(GIT);
+      await parse(term, frame(80, ["", ""], [0, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
+      await parse(term, frame(80, [GIT, ""], [1, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
+      expect(screen.read("a")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("a split core history paint keeps an unanswered prompt, but unframed live output can dismiss it", async () => {
+    const term = await terminal(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, true);
+      await parse(term, bytes);
+      gate.settle(stamp, true);
+      return screen.read("a", gate.canDismissPrompt(stamp, "core"));
+    };
+    try {
+      expect(await output("Password:")).toBe("Password:");
+      gate.reset();
+      expect(await output("\x1b[?1049l\x1b[3J\x1b[H\x1b[2J\x18\x1b[!p\x1b[?2026lold history\r\n")).toBe("Password:");
+      expect(await output("\x1b[H\x1b[2JPassword:\x1b[?9001l")).toBe("Password:");
+      // A core program can leave synchronized output open; later live output still reaches the reader.
+      expect(await output("\x1b[?2026h\r\nDone")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("a resize reflow cannot dismiss a prompt even after the frame settles", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, true);
+      await parse(term, bytes);
+      gate.settle(stamp, true);
+      return screen.read("a", gate.canDismissPrompt(stamp, "terminal"));
+    };
+    try {
+      expect(await output(frame(80, [GIT], [0, GIT.length]))).toBe(GIT);
+      gate.resized();
+      gate.reflowed();
+      expect(await output("\x1b[H\x1b[2J")).toBe(GIT);
+      expect(await output(frame(80, ["", ""], [0, 0]))).toBe(GIT);
+      expect(await output(frame(80, ["Done", ""], [1, 0]))).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("a resize reflow dismisses a prompt the program printed past, the last screen of a program that does not redraw", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, true);
+      await parse(term, bytes);
+      gate.settle(stamp, true);
+      return screen.read("a", gate.canDismissPrompt(stamp, "terminal") || (gate.reflowing && "reflow"));
+    };
+    const reflow = (rows: string[], cursor: [number, number]): Promise<string | null> => {
+      gate.resized();
+      gate.reflowed();
+      return output(frame(80, rows, cursor));
+    };
+    try {
+      expect(await output(frame(80, [GIT, ""], [0, GIT.length]))).toBe(GIT);
+      // control: a reflow that only moved the cursor off the prompt, or drew nothing, proves no answer
+      expect(await reflow([GIT, "", ""], [1, 0])).toBe(GIT);
+      expect(await reflow(["", "", ""], [0, 0])).toBe(GIT);
+      expect(await reflow([GIT, "Cancelled>", ""], [1, 10])).toBeNull();
+      // sudo's pwfeedback stars stay on the prompt's row once the program printed below it
+      const SUDO = "[sudo] password for alice:";
+      expect(await output(frame(80, [`${SUDO} ***`, ""], [0, 30]))).toBe(SUDO);
+      expect(await reflow([`${SUDO} ***`, "Cancelled>", ""], [1, 10])).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("plain shell output can dismiss a prompt before the browser and shared grids agree", async () => {
+    const term = await terminal(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, false);
+      await parse(term, bytes);
+      gate.settle(stamp, false);
+      return screen.read("a", gate.canDismissPrompt(stamp, "terminal"));
+    };
+    try {
+      expect(await output("\r\nPassword:")).toBe("Password:");
+      expect(await output("\r\n\x1b[38;5;214mrelease\x1b[0m $ ")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("plain demo output can dismiss a prompt after a synchronized recording and a resize", async () => {
+    const term = await terminal(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, true);
+      await parse(term, bytes);
+      gate.settle(stamp, true);
+      return screen.read("a", gate.canDismissPrompt(stamp, "demo"));
+    };
+    try {
+      expect(await output(frame(80, [GIT], [0, GIT.length]))).toBe(GIT);
+      gate.resized();
+      expect(await output("\x1b[?2026h\x1b[H\x1b[2J")).toBe(GIT);
+      expect(await output(`${GIT}\x1b[?2026l`)).toBe(GIT);
+      gate.resized();
+      expect(await output("\r\nrelease $ ")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("a mirrored prompt remains until a settled screen no longer shows it", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => false);
+    try {
+      await parse(term, frame(80, [GIT, ""], [1, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
+      await parse(term, frame(80, ["", ""], [0, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
       expect(screen.read("a")).toBeNull();
     } finally { term.dispose(); }
   });
@@ -254,7 +375,7 @@ describe.each(["xterm", "libghostty"] as const)("read off %s's screen", (engine)
     } finally { term.dispose(); }
   });
 
-  test("on a stream of the program's own bytes, a prompt xterm wrapped is answered by a line feed alone", async () => {
+  test("on a stream of the program's own bytes, a wrapped prompt is answered by a line feed alone", async () => {
     // a herdr-core pane: xterm wraps the 40-column prompt at 30 columns itself and joins its rows
     const term = await terminal(30);
     const screen = createSecretScreen(term, () => true);
@@ -296,7 +417,7 @@ describe.each(["xterm", "libghostty"] as const)("read off %s's screen", (engine)
     } finally { term.dispose(); }
   });
 
-  test("a program's switch to 132 columns leaves the pane as wide as it is, as xterm does", async () => {
+  test("a program's switch to 132 columns leaves the pane at its original width", async () => {
     const term = await terminal(40);
     const screen = createSecretScreen(term, () => true);
     try {
@@ -316,19 +437,4 @@ describe.each(["xterm", "libghostty"] as const)("read off %s's screen", (engine)
       expect(screen.read("a")).toBe(GIT);
     } finally { term.dispose(); }
   });
-});
-
-test("the prompt is read off the screen libghostty holds while it holds one, and off xterm's once it gives it back", async () => {
-  const term = new Terminal({ cols: 40, rows: 4, scrollback: 0, allowProposedApi: true });
-  const vt = await GhosttyVt.create(40, 4);
-  const screen = createSecretScreen(term, () => false);
-  try {
-    // only libghostty was given the prompt: the reader that answers it is libghostty's
-    vt.write("$ sudo true\r\n[sudo] password for alice: ");
-    await parse(term, "$ ls\r\n");
-    holdScreenRows(term, () => ghosttyRows(vt));
-    expect(screen.read("a")).toBe("[sudo] password for alice:");
-    holdScreenRows(term, null);
-    expect(screen.read("a")).toBeNull();
-  } finally { vt.dispose(); term.dispose(); }
 });

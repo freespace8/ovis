@@ -22,7 +22,12 @@ import { makeLineReader } from "./line-reader.ts";
 import type { WorktreeInfo } from "./worktree-info.ts";
 import { liveSessionsRefused, sameSocket } from "./test-session.ts";
 
-const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_TIMEOUT_MS = process.env["OVIS_HC_MACHINE"] ? 30_000 : 10_000;
+/**
+ * agent.prompt's answer: past the herdr-core adapter's own 30 s for hc's send (which waits for a person's
+ * typing and for the turn it starts), so that the adapter's answer, not a timeout here, is what the caller hears.
+ */
+const PROMPT_TIMEOUT_MS = 35_000;
 const diagnostics = new ConnectionDiagnostics("herdr.rpc");
 let pendingRpcs = 0;
 
@@ -205,7 +210,8 @@ function readReply(frame: unknown, id: string): Reply | string {
  *
  * `guard`, when given, is asked before every write of the request (a large one goes out over
  * several drains): the connect is awaited, and a caller's right to send can lapse meanwhile. A
- * guard that answers false before the first byte sends nothing and rejects with `cancelled`;
+ * foreground `confirm`, when needed, is awaited on the connected socket before the synchronous guard.
+ * A guard that answers false before the first byte sends nothing and rejects with `cancelled`;
  * one that answers false mid-request ends the connection with the request cut short, which
  * herdr cannot act on, and rejects with `socket_error`.
  */
@@ -215,6 +221,7 @@ export function herdrRpc<M extends HerdrMethod>(
   socketPath?: string,
   timeoutMs?: number,
   guard?: () => boolean,
+  confirm?: () => Promise<boolean>,
 ): Promise<HerdrMethods[M]["result"]>;
 /**
  * Untyped fallback for a method `HerdrMethods` does not list yet. Outside server/herdr/ only
@@ -231,6 +238,7 @@ export function herdrRpc<T = unknown, M extends string = string>(
   socketPath?: string,
   timeoutMs?: number,
   guard?: () => boolean,
+  confirm?: () => Promise<boolean>,
 ): Promise<T>;
 export async function herdrRpc(
   method: string,
@@ -238,6 +246,7 @@ export async function herdrRpc(
   socketPath: string = herdrSocketPath(),
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
   guard?: () => boolean,
+  confirm?: () => Promise<boolean>,
 ): Promise<unknown> {
   if (rpcCounts) rpcCounts.set(method, (rpcCounts.get(method) ?? 0) + 1);
   const id = nextId();
@@ -300,14 +309,18 @@ export async function herdrRpc(
       const onData = makeLineReader(limit, handleLine, (bytes) => invalid(`over the ${limit}-byte line limit`, bytes));
       const connectFailed = (err: Error) => finish(() =>
         reject(new HerdrError("connect_failed", `cannot reach herdr at ${socketPath}: ${err.message}`)));
-      const writeRequest = () => {
-        if (settled || socket === null || request !== null && written === request.length) return;
+      let writing = false;
+      const writeRequest = async () => {
+        if (writing || settled || socket === null || request !== null && written === request.length) return;
+        writing = true;
         try {
           // The sender's authority is asked before every write. Before the first byte a revoked
           // sender cancels. Once a frame has started it is never changed or replayed; if authority
           // lapses mid-frame the connection ends with the frame cut short, which herdr cannot act
           // on, and the outcome is reported as uncertain rather than as not sent
-          if (guard && !guard()) {
+          const confirmed = confirm ? await confirm() : true;
+          if (settled) return;
+          if (!confirmed || (guard && !guard())) {
             finish(() => reject(written === 0
               ? new HerdrError("cancelled", `herdr ${method} was not sent: the sender may no longer send`)
               : new HerdrError("socket_error", `herdr ${method} was cut short: the sender lost the right to send mid-request`)));
@@ -326,6 +339,8 @@ export async function herdrRpc(
           // A connected failure must not be mistaken for proof that no request was sent:
           // prompt answers treat connect_failed as permission to retry the same asking.
           finish(() => reject(new HerdrError("socket_error", (error as Error)?.message ?? "herdr socket error")));
+        } finally {
+          writing = false;
         }
       };
 
@@ -581,11 +596,12 @@ export async function tabClose(tabId: string, socketPath?: string): Promise<void
 }
 
 /**
- * `program`: what the pane's shell runs in place of the agent's own command, the herdr-core adapter's only (a launcher
- * Ovis wrote, server/approvals/codex.ts); herdr itself takes none.
+ * `program`: what the pane's shell runs in place of the agent's command name, the herdr-core adapter's only
+ * (the Command Code executable or a Codex launcher Ovis wrote); herdr itself takes none. `agentProgram`: the agent's own
+ * file, run with its args, the adapter's only too (one only an alias of the user's shell names, agent-launch.ts).
  */
 export async function agentStart(
-  options: { name: string; kind: string; paneId: string; args?: string[]; timeoutMs?: number; program?: string; toolDoor?: { socket: string; tokenFile: string } },
+  options: { name: string; kind: string; paneId: string; args?: string[]; timeoutMs?: number; program?: string; agentProgram?: string; toolDoor?: { socket: string; tokenFile: string }; browserDoor?: { url: string; tokenFile: string } },
   socketPath?: string,
 ): Promise<unknown> {
   return herdrRpc(
@@ -598,7 +614,9 @@ export async function agentStart(
       ...(options.timeoutMs === undefined ? {} : { timeout_ms: options.timeoutMs }),
       // a field of the herdr-core adapter's own, outside herdr's schema
       ...(options.program === undefined ? {} : { program: options.program } as unknown as Partial<AgentStartParams>),
+      ...(options.agentProgram === undefined ? {} : { agent_program: options.agentProgram } as unknown as Partial<AgentStartParams>),
       ...(options.toolDoor ? { ovis_agent_socket: options.toolDoor.socket, ovis_agent_token_file: options.toolDoor.tokenFile } : {}),
+      ...(options.browserDoor ? { ovis_browser_url: options.browserDoor.url, ovis_browser_token_file: options.browserDoor.tokenFile } : {}),
     } satisfies AgentStartParams,
     socketPath,
     options.timeoutMs,
@@ -829,8 +847,8 @@ export async function agentGet(paneId: string, socketPath?: string): Promise<Age
   return withAgentLabel((await herdrRpc("agent.get", { target: paneId }, socketPath)).agent);
 }
 
-export async function paneSendText(paneId: string, text: string, socketPath?: string, guard?: () => boolean): Promise<void> {
-  await herdrRpc("pane.send_text", { pane_id: paneId, text }, socketPath, undefined, guard);
+export async function paneSendText(paneId: string, text: string, socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>): Promise<void> {
+  await herdrRpc("pane.send_text", { pane_id: paneId, text }, socketPath, undefined, guard, confirm);
 }
 
 /** herdr's PaneReportAgentParams: an agent's own state for a pane, which herdr's label and status then follow. */
@@ -852,11 +870,11 @@ export async function paneReleaseAgent(params: { pane_id: string; source: string
  * `guard`, when given, is asked once connected, right before the prompt is written (herdrRpc).
  */
 export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean): Promise<void> {
-  await herdrRpc("agent.prompt", { target, text }, socketPath, undefined, guard);
+  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard);
 }
 
-export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean): Promise<void> {
-  await herdrRpc("pane.send_keys", { pane_id: paneId, keys }, socketPath, undefined, guard);
+export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean, confirm?: () => Promise<boolean>): Promise<void> {
+  await herdrRpc("pane.send_keys", { pane_id: paneId, keys }, socketPath, undefined, guard, confirm);
 }
 
 export async function paneClose(paneId: string, socketPath?: string): Promise<void> {
@@ -954,11 +972,13 @@ export function focusFromMove(paneId: string): boolean {
 }
 
 /**
- * The pane leaves its place for `side` of another pane of its own tab, its terminal running and its
- * ID kept. herdr 0.9.5 moves a pane into a tab only from another one (`same_tab` otherwise), and only
- * right of or below its target: the pane first goes to a tab of its own in its workspace, which herdr
- * closes again once the pane is back beside the target, and a swap then puts it left of or above
- * it. A herdr that moves within a tab, and herdr-core, take the first call. A pane herdr will not move
+ * The pane leaves its place for `side` of another pane, of its own tab or another one, its terminal
+ * running. herdr moves a pane into another tab in one call, right of or below its target (from another
+ * workspace with a new ID there), and closes a tab or workspace the pane leaves empty. herdr 0.9.5 moves
+ * a pane into a tab only from another one (`same_tab` otherwise): within its tab the pane first goes to
+ * a tab of its own in its workspace, which herdr closes again once the pane is back beside the target,
+ * and keeps its ID. A swap then puts it left of or above the target. A herdr that moves within a tab,
+ * and herdr-core, take the first call. A pane herdr will not move
  * out of its tab (a zoomed tab, say) moves nothing, `changed: false`. A pane herdr will not
  * bring back beside its target goes back beside another pane of its tab, and the error says so, or
  * says where it waits. A swap herdr refuses, or that fails, leaves it moved, right of or below the
@@ -972,7 +992,6 @@ export async function paneMoveBeside(paneId: string, targetPaneId: string, side:
     const target = before.panes.find((candidate) => candidate.pane_id === targetPaneId);
     if (!pane || !target) throw new HerdrError("pane_not_found", `pane ${pane ? targetPaneId : paneId} not found`);
     if (paneId === targetPaneId) return { changed: false, reason: "same_pane" };
-    if (pane.tab_id !== target.tab_id) return { changed: false, reason: "cross_tab" };
     type Moved = { changed?: boolean; reason?: string | null; pane: PaneInfo; source_layout?: { focused_pane_id?: string | null } };
     const move = async (id: string, destination: Record<string, unknown>) =>
       (await herdrRpc<{ move_result: Moved }>("pane.move", { pane_id: id, destination, focus: false }, socket)).move_result;

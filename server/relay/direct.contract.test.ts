@@ -12,6 +12,8 @@ import type { Access } from "../access.ts";
 import { handleDeviceRequest } from "../devices.ts";
 import type { DeviceStore } from "../devices.ts";
 import { admissionDrops, directPeerAllowed, DirectCarrier, rankLanAddresses, tailnetAddresses } from "./direct.ts";
+import type { DirectCarrierOptions } from "./direct.ts";
+import type { DirectFirewall } from "../../shared/protocol.ts";
 import { openGate } from "./direct-gate.ts";
 import type { NetworkInterfaceInfo } from "node:os";
 import { loadRelayIdentity } from "./identity.ts";
@@ -23,11 +25,12 @@ import { startBunRelay } from "../../relay/bun.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
 
-async function directFixture(clock?: TestClock, minSupportedClient?: string) {
+async function directFixture(clock?: TestClock, minSupportedClient?: string, firewall?: DirectCarrierOptions["firewall"]) {
   const fixture = relayFixture();
   const identity = loadRelayIdentity(fixture.stateDir);
   const direct = new DirectCarrier({ identity, services: fixture.app.context.services, port: fixture.app.port,
-    addresses: () => ["127.0.0.1"], preferredPort: 0, peerAllowed: () => true, ...(clock ? { clock } : {}), ...(minSupportedClient ? { minSupportedClient } : {}) });
+    addresses: () => ["127.0.0.1"], preferredPort: 0, peerAllowed: () => true, ...(clock ? { clock } : {}), ...(minSupportedClient ? { minSupportedClient } : {}),
+    ...(firewall ? { firewall } : {}) });
   await direct.start();
   cleanup.push(() => fixture.close(), () => direct.stop());
   const offer: RelayOffer = { v: 1, server_id: identity.server_id, server_public_key: identity.public_key, relay: "wss://relay.ovis.example" };
@@ -63,6 +66,23 @@ describe("direct carrier", () => {
     expect(channel.device.device_id).toBe(device.id);
     expect(channel.role).toBe("drive");
     expect(direct.sessions).toBe(1);
+  });
+
+  it("names what the PC's firewall does to the port it listens on, until a device comes in directly from the home network", async () => {
+    const answer = deferred<DirectFirewall | null>();
+    const asked: number[] = [];
+    const { fixture, direct, offer, url } = await directFixture(undefined, undefined, (port) => { asked.push(port); return answer.promise; });
+    expect(asked).toEqual([direct.port!]);
+    expect(direct.firewall).toBeUndefined();
+    const blocked: DirectFirewall = { state: "blocked", port: direct.port!, command: `sudo firewall-cmd --permanent --add-port=${direct.port}/tcp && sudo firewall-cmd --reload` };
+    answer.resolve(blocked);
+    await answer.promise;
+    expect(direct.firewall).toEqual(blocked);
+    // a firewall that let a phone on the home network in is no firewall in its way
+    const device = await relayDevice(fixture);
+    const channel = await bounded(openRelayChannel(offer, { store: savedStore(device, offer), socket: () => new WebSocket(url()) }));
+    cleanup.push(() => channel.close());
+    expect(direct.firewall).toBeUndefined();
   });
 
   it("names the oldest client it supports in its WELCOME, as the relay link does", async () => {
@@ -453,15 +473,27 @@ describe("signed-in sessions over every way in", () => {
     expect(sessions.connections().get("phone")?.route).toBe("relay");
   });
 
-  it("hold never-used carriers past every place to one device's racing ones", () => {
+  it("let each device at its share race its own carriers past every place, so one device's never shut another out (#3243)", () => {
+    // Given every place taken by two devices at their share, and one of them holding three carriers it never uses
     const sessions = new SignedInSessions(8, 4, 3);
     const closed: string[] = [];
     for (const device of ["a", "b"]) for (let index = 1; index <= 4; index++) sessions.admit(device, () => closed.push(`${device}${index}`));
-    // When both sign in three carriers each and never use them
-    for (const device of ["a", "b"]) for (let index = 1; index <= 3; index++) sessions.candidate(device, () => closed.push(`${device}-c${index}`));
-    // Then only three get past every place
+    for (let index = 1; index <= 3; index++) sessions.candidate("a", () => closed.push(`a-c${index}`));
+    // When the other signs in a carrier and uses it
+    sessions.candidate("b", () => closed.push("b-new")).chosen();
+    // Then it replaces its own oldest session, and nothing of the first device's is closed
+    expect(closed).toEqual(["b1"]);
     expect(sessions.size).toBe(11);
-    expect(closed).toEqual(["b-c1", "b-c2", "b-c3"]);
+  });
+
+  it("hold past every place at most each device's own racing carriers, for each device at its share", () => {
+    const sessions = new SignedInSessions(8, 4, 3);
+    const closed: string[] = [];
+    for (const device of ["a", "b"]) for (let index = 1; index <= 4; index++) sessions.admit(device, () => closed.push(`${device}${index}`));
+    for (const device of ["a", "b"]) for (let index = 1; index <= 4; index++) sessions.candidate(device, () => closed.push(`${device}-c${index}`));
+    // eight places, and three carriers for each of the two devices at its share: a fourth closes its own oldest
+    expect(sessions.size).toBe(14);
+    expect(closed).toEqual(["a-c1", "b-c1"]);
   });
 
   it("name each device's connection: its nearest way in, with the latest round trip, until released", () => {

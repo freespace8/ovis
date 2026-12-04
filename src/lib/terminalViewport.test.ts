@@ -1,7 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import { SCROLL_POLL_BUSY_MS, SCROLL_POLL_FOLLOW_MS, SCROLL_POLL_IDLE_MAX_MS, idleScrollPollDelay, scrollPollDelay, validScroll, visibleFindRects, visibleTerminalInputBounds, type CellReader } from "./terminalViewport.ts";
+import { SCROLL_POLL_BUSY_MS, SCROLL_POLL_FOLLOW_MS, SCROLL_POLL_IDLE_MAX_MS, adoptPaneGrid, idleScrollPollDelay, scrollPollDelay, validScroll, visibleFindRects, visibleTerminalInputBounds, type CellReader } from "./terminalViewport.ts";
 const scroll = { max_offset_from_bottom: 100, offset_from_bottom: 20, viewport_rows: 2 };
 const cells = (lines: string[]): CellReader => (row, col) => ({ chars: lines[row]?.[col] ?? " ", width: 1 });
+
+it("draws the new controller's first frame on its granted grid, not the previous owner's grid", () => {
+  const term = { cols: 40, rows: 15, resize(cols: number, rows: number) { Object.assign(this, { cols, rows }); } };
+  const owner = { cols: 100, rows: 30, fixed: true, windows_fit: true };
+  adoptPaneGrid(term, owner, false, false);
+  expect([term.cols, term.rows]).toEqual([100, 30]);
+  adoptPaneGrid(term, { cols: 40, rows: 15, fixed: false, windows_fit: true }, true, true);
+  expect([term.cols, term.rows]).toEqual([40, 15]);
+  term.resize(45, 18);
+  adoptPaneGrid(term, { cols: 40, rows: 15, fixed: false, windows_fit: true }, false, true);
+  expect([term.cols, term.rows]).toEqual([45, 18]);
+});
 
 describe("terminal input viewport bounds", () => {
   it("expresses the host's visible area relative to a horizontally panned xterm screen", () => {
@@ -96,6 +108,12 @@ describe("scroll metrics poll", () => {
     for (const metrics of [null, undefined, { max_offset_from_bottom: 0, offset_from_bottom: 0, viewport_rows: 0 }]) {
       expect(scrollPollDelay(true, 0, metrics, true)).toBe(SCROLL_POLL_BUSY_MS);
     }
+    expect(scrollPollDelay(true, 0, { max_offset_from_bottom: 0, offset_from_bottom: 0, viewport_rows: 0 }, true, true)).toBe(SCROLL_POLL_BUSY_MS);
+  });
+  it("follows at the follow pace when the server answered the pane keeps no scroll position (herdr-core)", () => {
+    expect(scrollPollDelay(true, 0, null, true, true)).toBe(SCROLL_POLL_FOLLOW_MS);
+    expect(scrollPollDelay(true, 0, null, false, true)).toBe(SCROLL_POLL_BUSY_MS);
+    expect(scrollPollDelay(false, 20, null, true, true)).toBe(SCROLL_POLL_IDLE_MAX_MS);
   });
   it("keeps the follow pace between the busy cadence and the idle cap", () => {
     expect(SCROLL_POLL_FOLLOW_MS).toBeGreaterThan(SCROLL_POLL_BUSY_MS);

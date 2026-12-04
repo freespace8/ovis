@@ -1,7 +1,7 @@
 /**
  * Japanese for the keys only the sidebar files use:
  * components/Sidebar.tsx, components/AgentSidebar.tsx, components/SidebarResizer.tsx,
- * components/SidebarSplit.tsx, components/InboxList.tsx, lib/inboxRow.ts.
+ * components/SidebarSplit.tsx.
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SIDEBAR_JA: Record<string, string> = {
@@ -17,7 +17,7 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Pinned": "固定済み",
   "Background agents": "バックグラウンドのエージェント",
   "+{n} background": "+{n} バックグラウンド",
-  "+{n} resting": "+{n} 休止中",
+  "+{n} resting": "+{n} 準備完了",
   "Background workspaces": "バックグラウンドのワークスペース",
   "Helpers": "ヘルパー",
   "Helpers of {title}": "{title} のヘルパー",
@@ -33,17 +33,6 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Loading agents…": "エージェントを読み込み中…",
   "Herdr workspaces": "herdr ワークスペース",
   "No agents running": "実行中のエージェントはありません",
-  "Clear search": "検索を消去",
-  "Nothing is running yet": "まだ何も実行されていません",
-  "Couldn't load the list.": "リストを読み込めませんでした。",
-  "Retrying…": "再試行しています…",
-  "Use + to start a workspace": "+ ボタンでワークスペースを開始できます",
-  "No results": "結果なし",
-  "You: {text}": "自分: {text}",
-  "Turn failed": "エラー",
-  "Filter by state": "状態で絞り込む",
-  "Search agents": "エージェントを検索",
-  "Filter by state: {state}": "状態で絞り込む: {state}",
   "Expand worktrees of {name}": "{name} のワークツリーを展開",
   "Collapse worktrees of {name}": "{name} のワークツリーを折りたたむ",
   "Agents: {names}": "エージェント: {names}",
@@ -51,7 +40,6 @@ export const SIDEBAR_JA: Record<string, string> = {
   "No workspaces yet": "ワークスペースはまだありません",
   "Workspace name": "ワークスペース名",
   "Reorder workspace {name}": "ワークスペース {name} を並べ替え",
-  "Drag to reorder · Alt+↑/↓": "ドラッグで並べ替え · Alt+↑/↓",
   "Resize sidebar": "サイドバーの幅を変更",
   "Resize PCs and Agents": "PC とエージェントの高さを調整",
   "More for {title}": "{title} のその他",
@@ -75,8 +63,7 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Close group": "グループを閉じる",
   "Collapse": "折りたたむ",
   "Expand": "展開",
-  "Working": "実行中",
-  "Working, waiting on background work": "実行中、バックグラウンドの作業待ち",
+  "Working": "作業中",
   "Idle": "準備完了",
   "{count} need you": "応答待ち {count} 件",
   "Agent state unknown": "エージェントの状態は不明",
@@ -87,4 +74,5 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Stopped": "停止中",
   "Stop agents it called ({count})": "呼び出したエージェントをすべて停止 ({count})",
   "Some agents it called were not stopped. Try again.": "呼び出したエージェントの一部を停止できませんでした。もう一度お試しください。",
+  "Close tab ({n} panes)": "タブを閉じる（{n} 個のペイン）",
 };

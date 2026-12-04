@@ -37,7 +37,6 @@ export const GUIDE_ZH: Record<string, string> = {
   "Needs your input": "需要你的输入",
   "Pick how to connect": "选择连接方式",
   "QR code that opens {store}": "打开 {store} 的二维码",
-  "Same Wi-Fi": "同一 Wi-Fi",
   "This computer": "这台电脑",
   "now": "刚刚",
   "Other ways": "其他方式",
@@ -99,4 +98,5 @@ export const GUIDE_ZH: Record<string, string> = {
   "Set up later": "稍后设置",
   "Keep SSH or a screen working on this PC: reached only through the relay, one stolen older device could lock you out of it.": "请在这台 PC 上保留 SSH 或屏幕访问：如果只能通过中继访问，一台较早的设备被盗就可能让你无法进入。",
   "Run this once on this PC.": "在这台电脑上运行一次。",
+  "{agent} is ready": "{agent} 已就绪",
 };

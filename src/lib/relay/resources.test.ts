@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { bounded, deferred } from "../../../server/relay/test-helpers.ts";
 import { isRelayResourceTarget, relayResourcePath, relayResourceTarget } from "../../../shared/relay-mux.ts";
 import { fileUrl, projectFaviconUrl } from "../api.ts";
-import { toolGalleryImage, userGalleryImages } from "../chatImages.ts";
+import { toolGalleryImage, userMessageImages } from "../chatImages.ts";
 import { readerHref } from "../fileReader.ts";
 import { relayResourceBlob, RELAY_BLOB_LIMIT, RelayResourceTooLargeError, relayResourceUrl, serveRelayResources } from "./resources.ts";
 import { nativeTransport } from "../transport.ts";
@@ -19,7 +19,7 @@ describe("resource builders round trip through the per-PC scope", () => {
       projectFaviconUrl("/a &+#", machine),
       toolGalleryImage(machine, "p:1", { part: { kind: "tool", name: "Read", summary: "", input: "", output: "" },
         ref: "a:0&+#%", mediaType: "image/png", ordinal: 0 }, t).src,
-      ...userGalleryImages(machine, "p:1", [{ kind: "image", ref: "b:0&+#%", media_type: "image/png" }], "@/a/image.png", t).map((image) => image.src),
+      ...userMessageImages(machine, "p:1", [{ kind: "image", ref: "b:0&+#%", media_type: "image/png" }], "@/a/image.png", t).images.map((image) => image.src),
     ];
     expect(paths).toHaveLength(6);
     for (const path of paths) {
@@ -29,6 +29,11 @@ describe("resource builders round trip through the per-PC scope", () => {
     }
     const query = "/api/fs/file?path=%2fA%2bB+%20&path=x&&revision=%ff";
     expect(relayResourceTarget(scope, relayResourcePath(id, query))).toBe(query);
+  });
+
+  it("carries a download a PC's own browser kept, here or another PC's, and nothing else of that browser", () => {
+    for (const path of ["/api/browser/results/G1-a_b", "/api/machines/p620/browser/results/G1"]) expect(relayResourcePath(id, path)).toBe(`${scope}~${path}`);
+    for (const path of ["/api/browser/results", "/api/browser/results/../tabs", "/api/browser/tabs", "/api/browser/results/a%2Fb"]) expect(isRelayResourceTarget(path)).toBe(false);
   });
 
   it("refuses mutations and encoded route or scope tricks without normalizing them", () => {

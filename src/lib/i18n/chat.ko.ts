@@ -1,6 +1,6 @@
 /**
  * Korean for the keys only the chat files use:
- * components/ChatView.tsx, components/Markdown.tsx, components/MermaidLightbox.tsx,
+ * components/ChatView.tsx, components/ChatWork.tsx, components/ChatTurn.tsx, components/Markdown.tsx, components/MermaidLightbox.tsx,
  * components/ChatMinimap.tsx, components/ImageLightbox.tsx, components/BackgroundTasks.tsx,
  * components/BackgroundAgentDetail.tsx, components/Artifacts.tsx, components/OmpBtw.tsx, components/MarkdownLinkMenu.tsx,
  * lib/workBlocks.ts (with CATEGORY_LABEL), lib/toolVerbs.ts (with VERB_LABEL), lib/outcomeChip.ts,
@@ -42,6 +42,7 @@ export const CHAT_KO: Record<string, string> = {
   "Arguments omitted (too large)": "인자가 너무 커서 생략됨",
   "thinking": "생각",
   "Working…": "작업 중…",
+  "Waiting for background tasks…": "백그라운드 작업을 기다리는 중…",
   "Worked": "작업함",
   "Copy as markdown": "마크다운으로 복사",
   "Copy as plain text": "일반 텍스트로 복사",
@@ -98,6 +99,7 @@ export const CHAT_KO: Record<string, string> = {
   "Pictures from this work": "이 작업에서 나온 이미지",
   "All {count} pictures": "이미지 {count}개 모두 보기",
   "Attached image": "첨부한 이미지",
+  "[Image #{n}]": "[이미지 #{n}]",
   "Conversation compacted": "대화가 압축됨",
   "Show summary": "요약 펼치기",
   "Hide summary": "요약 접기",
@@ -242,7 +244,6 @@ export const CHAT_KO: Record<string, string> = {
   "{n} of {count}": "{count}개 중 {n}번째",
   "Couldn't copy the image. Download it instead.": "이미지를 복사하지 못했습니다. 대신 내려받으세요.",
   "Couldn't save the image.": "이미지를 저장하지 못했습니다.",
-  "Saved to Downloads.": "다운로드 폴더에 저장했습니다.",
   "Conversation turns": "대화 턴",
   "Go to turn {n}": "{n}번째 턴으로 이동",
   "Show full message": "전체 메시지 보기",
@@ -263,4 +264,5 @@ export const CHAT_KO: Record<string, string> = {
   "Searched the whole conversation.": "대화 전체를 검색했습니다.",
   "This message is no longer in the conversation.": "이 메시지는 더 이상 대화에 없습니다.",
   "Couldn't load the earlier messages.": "이전 메시지를 불러오지 못했습니다.",
+  "Waiting for the PC…": "PC 응답 기다리는 중…",
 };

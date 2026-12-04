@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import OvisHomeCore
 import OvisPushCore
 import UIKit
 import UserNotifications
@@ -17,7 +18,10 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
         CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "subscribe", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSubscription", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "unsubscribe", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "unsubscribe", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "subscribeAccount", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unsubscribeAccount", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "takeRing", returnType: CAPPluginReturnPromise)
     ]
 
     private struct Endpoint: Codable {
@@ -45,7 +49,44 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
         [.banner, .list, .sound]
     }
 
-    public func didReceive(response: UNNotificationResponse) {}
+    public func didReceive(response: UNNotificationResponse) {
+        Self.tapped(response)
+    }
+
+    /// The alert last opened, by its request's identifier: a tap that launched the app may come both ways (the scene's
+    /// connection options and the notification centre's delegate), and opens once.
+    private static var lastTapped: String?
+
+    /// The person tapped an alert, here or as it launched the app (SceneDelegate): its pane opens on the PC that sent
+    /// it (HerdrBridgeViewController.openAlert). What decides is the PC's own encrypted alert, opened again here with
+    /// the phone's keys, never what the notification shows: nothing unencrypted in it steers the app, and a tap works
+    /// where the extension ran out of time. An alert's other actions, and a dismissal, open nothing.
+    static func tapped(_ response: UNNotificationResponse) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let request = response.notification.request
+        let open = {
+            guard request.identifier != lastTapped else { return }
+            lastTapped = request.identifier
+            guard let sealed = request.content.userInfo["ovis"] as? String, let message = Data(base64Encoded: sealed),
+                  let keys = try? keyStore().read(), let plain = try? WebPushDecrypt.decrypt(message, keys: keys) else { return }
+            if Alert.accountRing(plain) {
+                HerdrBridgeViewController.openRing()
+                return
+            }
+            guard let alert = Alert.payload(plain) else { return }
+            HerdrBridgeViewController.openAlert(alert, stored: alert.endpoint.flatMap(pc(forEndpoint:)))
+        }
+        if Thread.isMainThread { open() } else { DispatchQueue.main.async(execute: open) }
+    }
+
+    /// The key of the PC whose page was given `endpoint` (subscribe), or nil: one the app forgot, or never had.
+    private static func pc(forEndpoint endpoint: String) -> String? {
+        for (key, value) in UserDefaults.standard.dictionaryRepresentation() where key.hasPrefix(endpointPrefix) {
+            guard let data = value as? Data, let saved = try? JSONDecoder().decode(Endpoint.self, from: data), saved.endpoint == endpoint else { continue }
+            return String(key.dropFirst(endpointPrefix.count))
+        }
+        return nil
+    }
 
     private func permission(_ status: UNAuthorizationStatus) -> String {
         switch status {
@@ -76,22 +117,20 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
     /// The PC whose page asks: the current one only where its own page is on screen. While the person chooses another
     /// way the PC stays current, but the page asking is the hosted Connect a PC screen or the app's own, which get
     /// what a page with no PC gets: no subscription to read, replace or forget.
-    private var shownPc: String? {
+    @MainActor private var shownPc: String? {
         (bridge?.viewController as? HerdrBridgeViewController)?.showsPc == true ? PCStore.current : nil
     }
 
     @objc func subscribe(_ call: CAPPluginCall) {
-        guard let origin = shownPc else {
-            call.reject("Push needs an open PC", "no_pc")
-            return
-        }
-        guard let vapidKey = call.getString("applicationServerKey"),
-              vapidKey.range(of: "^[A-Za-z0-9_-]+={0,2}$", options: .regularExpression) != nil,
-              let point = decodeURL(vapidKey), point.count == 65, point.first == 4 else {
-            call.reject("applicationServerKey must be the PC's VAPID public key", "invalid_key")
-            return
-        }
         Task { @MainActor in
+            guard let origin = shownPc else {
+                call.reject("Push needs an open PC", "no_pc")
+                return
+            }
+            guard let vapidKey = vapidKey(call) else {
+                call.reject("applicationServerKey must be the PC's VAPID public key", "invalid_key")
+                return
+            }
             do {
                 let center = UNUserNotificationCenter.current()
                 var settings = await center.notificationSettings()
@@ -104,56 +143,127 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
                     return
                 }
                 let keys = try keyStore().getOrCreate()
-                let token = try await deviceToken()
-                let environment = try apnsEnvironment()
-                let saved = savedEndpoint(origin)
-                let endpoint: String
-                if let saved = saved, saved.token == token, saved.vapidKey == vapidKey,
-                   saved.environment == environment {
-                    endpoint = saved.endpoint
-                } else {
-                    endpoint = try await register(token: token, vapidKey: vapidKey, environment: environment)
+                let entry = try await endpoint(for: vapidKey, saved: savedEndpoint(storageKey(origin)))
+                guard shownPc == origin else {
+                    call.reject("Push needs an open PC", "no_pc")
+                    return
                 }
-                let entry = Endpoint(endpoint: endpoint, token: token, vapidKey: vapidKey, environment: environment)
                 UserDefaults.standard.set(try JSONEncoder().encode(entry), forKey: storageKey(origin))
-                call.resolve(["subscription": subscription(endpoint, keys)])
+                call.resolve(["subscription": subscription(entry.endpoint, keys)])
             } catch { call.reject("Could not set up push", "failed") }
         }
     }
 
+    /// The account's doorbell (src/lib/account/doorbell.ts): this phone at the relay for the account service's key, kept
+    /// apart from every PC's endpoint. It never asks for notifications: it answers `permission` unless they are allowed.
+    /// Any page with the bridge may call it, as `subscribe`: what it hands back is an endpoint pinned to the key the page
+    /// named and the phone's one key pair, which every PC this phone subscribed for holds already.
+    @objc func subscribeAccount(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let vapidKey = vapidKey(call) else {
+                call.reject("applicationServerKey must be the account service's VAPID public key", "invalid_key")
+                return
+            }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard permission(settings.authorizationStatus) == "granted" else {
+                call.reject("Notifications are off for Ovis", "permission")
+                return
+            }
+            do {
+                let keys = try keyStore().getOrCreate()
+                let entry = try await endpoint(for: vapidKey, saved: savedEndpoint(Self.accountKey))
+                UserDefaults.standard.set(try JSONEncoder().encode(entry), forKey: Self.accountKey)
+                call.resolve(["subscription": subscription(entry.endpoint, keys)])
+            } catch { call.reject("Could not set up push", "failed") }
+        }
+    }
+
+    /// The doorbell's endpoint is forgotten once the sign-in is gone, which the account service was told first.
+    @objc func unsubscribeAccount(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            UserDefaults.standard.removeObject(forKey: Self.accountKey)
+            call.resolve()
+        }
+    }
+
+    /// A ring tapped and not answered yet (HerdrBridgeViewController.openRing), in memory only: the shell's page looks at
+    /// it (`keep`), and takes it once its answer is decided (src/lib/account/doorbell.ts).
+    static var ringTapped = false
+
+    @objc func takeRing(_ call: CAPPluginCall) {
+        let keep = call.getBool("keep") ?? false
+        Task { @MainActor in
+            let ring = Self.ringTapped
+            if !keep { Self.ringTapped = false }
+            call.resolve(["ring": ring])
+        }
+    }
+
+    /// `applicationServerKey`, when it is an uncompressed P-256 point in base64url, as the Push API takes one.
+    private func vapidKey(_ call: CAPPluginCall) -> String? {
+        guard let key = call.getString("applicationServerKey"), key.range(of: "^[A-Za-z0-9_-]+={0,2}$", options: .regularExpression) != nil,
+              let point = decodeURL(key), point.count == 65, point.first == 4 else { return nil }
+        return key
+    }
+
+    /// The relay's endpoint for `vapidKey`: `saved` while the device token, the key and the APNs environment it was made
+    /// for still hold, else a new one.
+    @MainActor private func endpoint(for vapidKey: String, saved: Endpoint?) async throws -> Endpoint {
+        let token = try await deviceToken()
+        let environment = try apnsEnvironment()
+        if let saved, saved.token == token, saved.vapidKey == vapidKey, saved.environment == environment { return saved }
+        let endpoint = try await register(token: token, vapidKey: vapidKey, environment: environment)
+        return Endpoint(endpoint: endpoint, token: token, vapidKey: vapidKey, environment: environment)
+    }
+
     @objc func getSubscription(_ call: CAPPluginCall) {
-        do {
-            guard let origin = shownPc, let saved = savedEndpoint(origin) else {
+        Task { @MainActor in
+            do {
+                guard let origin = shownPc, let saved = savedEndpoint(storageKey(origin)) else {
+                    call.resolve(["subscription": NSNull()])
+                    return
+                }
+                if call.getBool("endpointOnly") == true {
+                    call.resolve(["subscription": ["endpoint": saved.endpoint]])
+                    return
+                }
+                guard let keys = try keyStore().read() else {
+                    call.resolve(["subscription": NSNull()])
+                    return
+                }
+                call.resolve(["subscription": subscription(saved.endpoint, keys)])
+            } catch PushKeyStore.Failure.damaged {
                 call.resolve(["subscription": NSNull()])
-                return
-            }
-            if call.getBool("endpointOnly") == true {
-                call.resolve(["subscription": ["endpoint": saved.endpoint]])
-                return
-            }
-            guard let keys = try keyStore().read() else {
-                call.resolve(["subscription": NSNull()])
-                return
-            }
-            call.resolve(["subscription": subscription(saved.endpoint, keys)])
-        } catch PushKeyStore.Failure.damaged {
-            call.resolve(["subscription": NSNull()])
-        } catch { call.reject("The push keys could not be read", "failed") }
+            } catch { call.reject("The push keys could not be read", "failed") }
+        }
     }
 
     @objc func unsubscribe(_ call: CAPPluginCall) {
-        if let origin = shownPc { UserDefaults.standard.removeObject(forKey: storageKey(origin)) }
-        call.resolve()
+        Task { @MainActor in
+            if let origin = shownPc { Self.forgetEndpoint(origin) }
+            call.resolve()
+        }
     }
 
-    private func storageKey(_ origin: String) -> String { "ovis.push.endpoint." + origin }
+    private static let endpointPrefix = "ovis.push.endpoint."
 
-    private func savedEndpoint(_ origin: String) -> Endpoint? {
-        guard let data = UserDefaults.standard.data(forKey: storageKey(origin)) else { return nil }
+    /// The doorbell's slot: no PC's key, which all start with endpointPrefix.
+    private static let accountKey = "ovis.push.account"
+
+    static func forgetEndpoint(_ origin: String) {
+        UserDefaults.standard.removeObject(forKey: endpointPrefix + origin)
+    }
+
+    private func storageKey(_ origin: String) -> String { Self.endpointPrefix + origin }
+
+    private func savedEndpoint(_ key: String) -> Endpoint? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(Endpoint.self, from: data)
     }
 
-    private func keyStore() throws -> PushKeyStore {
+    private func keyStore() throws -> PushKeyStore { try Self.keyStore() }
+
+    private static func keyStore() throws -> PushKeyStore {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "OvisPushKeychainGroup") as? String,
               !group.isEmpty else { throw Failure.configuration }
         return PushKeyStore(accessGroup: group)
